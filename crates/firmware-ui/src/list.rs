@@ -1,5 +1,3 @@
-use crate::theme::VISIBLE_ROWS;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ListState {
     pub selected: usize,
@@ -14,7 +12,7 @@ pub enum ListChange {
 }
 
 impl ListState {
-    pub fn move_by(&mut self, delta: i32, len: usize) -> ListChange {
+    pub fn move_by(&mut self, delta: i32, len: usize, visible: usize) -> ListChange {
         if len == 0 {
             return ListChange::None;
         }
@@ -28,8 +26,8 @@ impl ListState {
         let old_scroll = self.scroll;
         if new < self.scroll {
             self.scroll = new;
-        } else if new >= self.scroll + VISIBLE_ROWS {
-            self.scroll = new + 1 - VISIBLE_ROWS;
+        } else if new >= self.scroll + visible {
+            self.scroll = new + 1 - visible;
         }
 
         if self.scroll != old_scroll {
@@ -39,8 +37,8 @@ impl ListState {
         }
     }
 
-    pub fn slot_of(&self, index: usize) -> Option<usize> {
-        (index >= self.scroll && index < self.scroll + VISIBLE_ROWS).then(|| index - self.scroll)
+    pub fn slot_of(&self, index: usize, visible: usize) -> Option<usize> {
+        (index >= self.scroll && index < self.scroll + visible).then(|| index - self.scroll)
     }
 }
 
@@ -48,10 +46,15 @@ impl ListState {
 mod tests {
     use super::*;
 
+    const VISIBLE_ROWS: usize = 7;
+
     #[test]
     fn moves_within_view_report_rows() {
         let mut s = ListState::default();
-        assert_eq!(s.move_by(1, 5), ListChange::Rows { old: 0, new: 1 });
+        assert_eq!(
+            s.move_by(1, 5, VISIBLE_ROWS),
+            ListChange::Rows { old: 0, new: 1 }
+        );
         assert_eq!(s.selected, 1);
         assert_eq!(s.scroll, 0);
     }
@@ -59,9 +62,9 @@ mod tests {
     #[test]
     fn wraps_both_ways() {
         let mut s = ListState::default();
-        s.move_by(-1, 5);
+        s.move_by(-1, 5, VISIBLE_ROWS);
         assert_eq!(s.selected, 4);
-        s.move_by(1, 5);
+        s.move_by(1, 5, VISIBLE_ROWS);
         assert_eq!(s.selected, 0);
     }
 
@@ -70,13 +73,19 @@ mod tests {
         let len = VISIBLE_ROWS + 2;
         let mut s = ListState::default();
         for _ in 0..VISIBLE_ROWS - 1 {
-            assert!(matches!(s.move_by(1, len), ListChange::Rows { .. }));
+            assert!(matches!(
+                s.move_by(1, len, VISIBLE_ROWS),
+                ListChange::Rows { .. }
+            ));
         }
-        assert_eq!(s.move_by(1, len), ListChange::Scrolled);
+        assert_eq!(s.move_by(1, len, VISIBLE_ROWS), ListChange::Scrolled);
         assert_eq!(s.scroll, 1);
-        assert_eq!(s.slot_of(s.selected), Some(VISIBLE_ROWS - 1));
+        assert_eq!(s.slot_of(s.selected, VISIBLE_ROWS), Some(VISIBLE_ROWS - 1));
 
-        assert_eq!(s.move_by(-(s.selected as i32), len), ListChange::Scrolled);
+        assert_eq!(
+            s.move_by(-(s.selected as i32), len, VISIBLE_ROWS),
+            ListChange::Scrolled
+        );
         assert_eq!((s.selected, s.scroll), (0, 0));
     }
 
@@ -84,7 +93,7 @@ mod tests {
     fn wrap_to_end_scrolls_to_bottom() {
         let len = VISIBLE_ROWS + 3;
         let mut s = ListState::default();
-        assert_eq!(s.move_by(-1, len), ListChange::Scrolled);
+        assert_eq!(s.move_by(-1, len, VISIBLE_ROWS), ListChange::Scrolled);
         assert_eq!(s.selected, len - 1);
         assert_eq!(s.scroll, len - VISIBLE_ROWS);
     }
@@ -92,7 +101,7 @@ mod tests {
     #[test]
     fn single_item_and_empty_lists_do_nothing() {
         let mut s = ListState::default();
-        assert_eq!(s.move_by(1, 1), ListChange::None);
-        assert_eq!(s.move_by(1, 0), ListChange::None);
+        assert_eq!(s.move_by(1, 1, VISIBLE_ROWS), ListChange::None);
+        assert_eq!(s.move_by(1, 0, VISIBLE_ROWS), ListChange::None);
     }
 }

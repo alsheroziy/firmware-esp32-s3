@@ -6,7 +6,7 @@ pub struct StaticInfo {
     pub psram_kb: u32,
     pub cpu_mhz: u32,
     pub reset: String<16>,
-    pub nfc_found: bool,
+    pub nfc: Option<(u8, u8)>,
 }
 
 pub fn system_info(s: &StaticInfo, settings: &Settings) -> SystemInfo {

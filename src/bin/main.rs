@@ -47,11 +47,7 @@ async fn main(spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
-    info!(
-        "{} v{} boot",
-        env!("CARGO_PKG_NAME"),
-        env!("CARGO_PKG_VERSION")
-    );
+    info!("Hi OS v{} boot", env!("CARGO_PKG_VERSION"));
     let mut reset: String<16> = String::new();
     match reset_reason() {
         Some(reason) => {
@@ -131,7 +127,7 @@ async fn main(spawner: Spawner) -> ! {
         info!("Console keys: w/s/a/d move, e ok, q back, Q long back, l export log, f list files");
     }
 
-    let nfc_found = match i2c::init(board.i2c) {
+    let nfc = match i2c::init(board.i2c) {
         Some(mut bus) => {
             if i2c::probe(&mut bus, i2c::PN532_ADDR) {
                 match pn532::firmware_version(&mut bus) {
@@ -140,19 +136,19 @@ async fn main(spawner: Spawner) -> ! {
                             "PN532 found: IC {:#04x}, firmware {}.{}, support {:#04x}",
                             v.ic, v.version, v.revision, v.support
                         );
-                        true
+                        Some((v.version, v.revision))
                     }
                     Err(e) => {
                         warn!("PN532 at {:#04x} did not answer: {e:?}", i2c::PN532_ADDR);
-                        false
+                        None
                     }
                 }
             } else {
                 warn!("PN532 not found on I2C");
-                false
+                None
             }
         }
-        None => false,
+        None => None,
     };
 
     let tft = match display::init(board.display) {
@@ -176,7 +172,7 @@ async fn main(spawner: Spawner) -> ! {
             psram_kb: (psram_size / 1024) as u32,
             cpu_mhz: 240,
             reset,
-            nfc_found,
+            nfc,
         },
         Persist {
             store,

@@ -29,14 +29,18 @@ pub async fn run_command(command: Command, app: &mut UiApp, persist: &mut Persis
                 }
                 None => warn!("settings: storage unavailable, reset kept in RAM"),
             }
-            Outcome::Continue(Dirty::NONE)
+            Outcome::Continue(app.show_toast("Settings reset"))
         }
         Command::FormatStorage => {
             info!("ui: format requested");
-            if let Err(e) = persist.files.format() {
-                error!("files: format failed: {e:?}");
-            }
-            let mut dirty = persist.sync_availability(app);
+            let mut dirty = match persist.files.format() {
+                Ok(()) => app.show_toast("Storage formatted"),
+                Err(e) => {
+                    error!("files: format failed: {e:?}");
+                    app.show_toast("Format failed")
+                }
+            };
+            dirty.merge(persist.sync_availability(app));
             dirty.merge(refresh_files(app, persist));
             Outcome::Continue(dirty)
         }

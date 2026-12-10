@@ -152,7 +152,7 @@ fn every_screen_fully_covers_the_display() {
     assert_covered(&full(&app2), "settings");
 
     app.tick(BOOT_MS);
-    select(&mut app, AppId::Radio);
+    select(&mut app, AppId::Settings);
     assert_covered(&full(&app), "home scrolled");
 
     app2.handle(press(Button::Back));
@@ -234,7 +234,7 @@ fn snapshots() {
     app.handle(press(Button::Down));
     full(&app).save("03_home_focus_ble");
 
-    select(&mut app, AppId::Radio);
+    select(&mut app, AppId::Settings);
     full(&app).save("04_home_scrolled");
 
     select(&mut app, AppId::Wifi);

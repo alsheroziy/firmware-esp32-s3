@@ -2,7 +2,9 @@ use embedded_graphics::mono_font::ascii::{FONT_6X10, FONT_6X13_BOLD, FONT_10X20}
 use embedded_graphics::mono_font::{MonoFont, MonoTextStyle, MonoTextStyleBuilder};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
-use embedded_graphics::primitives::{PrimitiveStyleBuilder, Rectangle, RoundedRectangle};
+use embedded_graphics::primitives::{
+    Circle, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle, Triangle,
+};
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyle, TextStyleBuilder};
 
 use crate::icons::{self, Icon};
@@ -55,12 +57,14 @@ where
 pub struct RowView<'a> {
     pub icon: Option<&'a Icon>,
     pub label: &'a str,
+    pub subtitle: &'a str,
     pub tag: &'a str,
     pub enabled: bool,
 }
 
 pub fn list_row<D>(
     d: &mut D,
+    layout: ListLayout,
     slot: usize,
     row: &RowView<'_>,
     selected: bool,
@@ -68,7 +72,7 @@ pub fn list_row<D>(
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    let rect = row_rect(slot);
+    let rect = layout.row_rect(slot);
     let bg = if selected { SELECT_BG } else { BG };
     let fg = match (row.enabled, selected) {
         (_, true) => SELECT_FG,
@@ -78,26 +82,44 @@ where
     d.fill_solid(&rect, bg)?;
 
     let y = rect.top_left.y;
+    let two_line = !row.subtitle.is_empty() && layout.row_h >= 24;
+    let label_y = if two_line { y + 3 } else { y + 4 };
+    let icon_y = y + (layout.row_h as i32 - icons::SIZE as i32) / 2;
     let text_x = match row.icon {
         Some(icon) => {
-            icon.draw(d, Point::new(4, y + 3), fg)?;
-            4 + icons::SIZE as i32 + 5
+            icon.draw(d, Point::new(5, icon_y), fg)?;
+            5 + icons::SIZE as i32 + 6
         }
         None => 6,
     };
     Text::with_text_style(
         row.label,
-        Point::new(text_x, y + 4),
+        Point::new(text_x, label_y),
         style(&FONT_6X10, fg, bg),
         aligned(Alignment::Left),
     )
     .draw(d)?;
 
+    if two_line {
+        let sub_fg = match (row.enabled, selected) {
+            (_, true) => SELECT_SUB,
+            (true, false) => MUTED,
+            (false, false) => DISABLED,
+        };
+        Text::with_text_style(
+            row.subtitle,
+            Point::new(text_x, y + 14),
+            style(&FONT_6X10, sub_fg, bg),
+            aligned(Alignment::Left),
+        )
+        .draw(d)?;
+    }
+
     if !row.tag.is_empty() {
         let tag_fg = if selected { SELECT_FG } else { MUTED };
         Text::with_text_style(
             row.tag,
-            Point::new(ROW_W as i32 - 3, y + 4),
+            Point::new(ROW_W as i32 - 3, label_y),
             style(&FONT_6X10, tag_fg, bg),
             aligned(Alignment::Right),
         )
@@ -106,12 +128,12 @@ where
     Ok(())
 }
 
-pub fn list_filler<D>(d: &mut D, rows_drawn: usize) -> Result<(), D::Error>
+pub fn list_filler<D>(d: &mut D, layout: ListLayout, rows_drawn: usize) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    let top = LIST_TOP + (rows_drawn as i32) * ROW_H as i32;
-    let bottom = HEIGHT as i32;
+    let top = LIST_TOP + (rows_drawn as i32) * layout.row_h as i32;
+    let bottom = CONTENT_BOTTOM;
     d.fill_solid(
         &Rectangle::new(Point::new(0, CONTENT_Y), Size::new(ROW_W, 1)),
         BG,
@@ -125,21 +147,27 @@ where
     Ok(())
 }
 
-pub fn scrollbar<D>(d: &mut D, len: usize, scroll: usize) -> Result<(), D::Error>
+pub fn scrollbar<D>(
+    d: &mut D,
+    layout: ListLayout,
+    len: usize,
+    scroll: usize,
+) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,
 {
     let x = ROW_W as i32;
     let area = Rectangle::new(Point::new(x, CONTENT_Y), Size::new(SCROLLBAR_W, CONTENT_H));
     d.fill_solid(&area, BG)?;
-    if len <= VISIBLE_ROWS {
+    let visible = layout.visible;
+    if len <= visible {
         return Ok(());
     }
     let track_h = CONTENT_H - 4;
     let track = Rectangle::new(Point::new(x + 1, CONTENT_Y + 2), Size::new(2, track_h));
     d.fill_solid(&track, TRACK)?;
-    let thumb_h = ((track_h as usize * VISIBLE_ROWS) / len).max(6) as u32;
-    let max_scroll = len - VISIBLE_ROWS;
+    let thumb_h = ((track_h as usize * visible) / len).max(6) as u32;
+    let max_scroll = len - visible;
     let thumb_y = ((track_h - thumb_h) as usize * scroll / max_scroll) as i32;
     d.fill_solid(
         &Rectangle::new(
@@ -194,11 +222,97 @@ where
         &Rectangle::new(Point::new(0, CONTENT_Y), Size::new(WIDTH, 4)),
         BG,
     )?;
-    if (HEIGHT as i32) > top {
+    if CONTENT_BOTTOM > top {
         d.fill_solid(
-            &Rectangle::new(Point::new(0, top), Size::new(WIDTH, HEIGHT - top as u32)),
+            &Rectangle::new(
+                Point::new(0, top),
+                Size::new(WIDTH, (CONTENT_BOTTOM - top) as u32),
+            ),
             BG,
         )?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    UpDown,
+    Ok,
+    Back,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hint {
+    pub key: Key,
+    pub label: &'static str,
+}
+
+fn key_glyph<D>(d: &mut D, key: Key, x: i32, color: Rgb565) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    let fill = PrimitiveStyle::with_fill(color);
+    let y = FOOTER_Y + 2;
+    match key {
+        Key::UpDown => {
+            Triangle::new(
+                Point::new(x + 3, y),
+                Point::new(x, y + 3),
+                Point::new(x + 6, y + 3),
+            )
+            .into_styled(fill)
+            .draw(d)?;
+            Triangle::new(
+                Point::new(x, y + 5),
+                Point::new(x + 6, y + 5),
+                Point::new(x + 3, y + 8),
+            )
+            .into_styled(fill)
+            .draw(d)
+        }
+        Key::Ok => Circle::new(Point::new(x, y), 8).into_styled(fill).draw(d),
+        Key::Back => Triangle::new(
+            Point::new(x, y + 4),
+            Point::new(x + 6, y),
+            Point::new(x + 6, y + 8),
+        )
+        .into_styled(fill)
+        .draw(d),
+    }
+}
+
+pub fn footer<D>(d: &mut D, hints: &[Hint], toast: Option<&str>) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    let rect = footer_rect();
+    if let Some(text) = toast {
+        d.fill_solid(&rect, TOAST_BG)?;
+        return Text::with_text_style(
+            text,
+            Point::new(WIDTH as i32 / 2, FOOTER_Y + 1),
+            style(&FONT_6X10, TOAST_FG, TOAST_BG),
+            aligned(Alignment::Center),
+        )
+        .draw(d)
+        .map(|_| ());
+    }
+    d.fill_solid(&rect, FOOTER_BG)?;
+    d.fill_solid(
+        &Rectangle::new(Point::new(0, FOOTER_Y), Size::new(WIDTH, 1)),
+        TRACK,
+    )?;
+    let mut x = 3;
+    for hint in hints {
+        key_glyph(d, hint.key, x, ACCENT)?;
+        let end = Text::with_text_style(
+            hint.label,
+            Point::new(x + 9, FOOTER_Y + 1),
+            style(&FONT_6X10, MUTED, FOOTER_BG),
+            aligned(Alignment::Left),
+        )
+        .draw(d)?;
+        x = end.x + 6;
     }
     Ok(())
 }
@@ -276,34 +390,66 @@ where
     Ok(())
 }
 
+pub const OS_NAME: &str = "Hi OS";
+const BOOT_BAR: Rectangle = Rectangle::new(Point::new(24, 128), Size::new(80, 4));
+
 pub fn boot_screen<D>(d: &mut D, version: &str) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,
 {
     d.fill_solid(&screen_rect(), BG)?;
     let cx = WIDTH as i32 / 2;
-    icons::GEAR.draw(d, Point::new(cx - 6, 38), ACCENT)?;
+    let badge = Rectangle::new(Point::new(cx - 24, 26), Size::new(48, 48));
+    RoundedRectangle::with_equal_corners(badge, Size::new(12, 12))
+        .into_styled(PrimitiveStyle::with_fill(ACCENT))
+        .draw(d)?;
     Text::with_text_style(
-        "RUST FW",
-        Point::new(cx, 60),
+        "hi",
+        Point::new(cx, 39),
+        MonoTextStyle::new(&FONT_10X20, SELECT_FG),
+        aligned(Alignment::Center),
+    )
+    .draw(d)?;
+    Text::with_text_style(
+        OS_NAME,
+        Point::new(cx, 84),
         MonoTextStyle::new(&FONT_10X20, FG),
         aligned(Alignment::Center),
     )
     .draw(d)?;
+    let mut ver: heapless::String<16> = heapless::String::new();
+    let _ = ver.push('v');
+    let _ = ver.push_str(version);
     Text::with_text_style(
-        version,
-        Point::new(cx, 84),
+        &ver,
+        Point::new(cx, 106),
         MonoTextStyle::new(&FONT_6X10, MUTED),
         aligned(Alignment::Center),
     )
     .draw(d)?;
+    boot_progress(d, 0)?;
     Text::with_text_style(
         "ESP32-S3",
-        Point::new(cx, 140),
+        Point::new(cx, 144),
         MonoTextStyle::new(&FONT_6X10, DISABLED),
         aligned(Alignment::Center),
     )
     .draw(d)?;
+    Ok(())
+}
+
+pub fn boot_progress<D>(d: &mut D, percent: u32) -> Result<(), D::Error>
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    d.fill_solid(&BOOT_BAR, TRACK)?;
+    let w = BOOT_BAR.size.width * percent.min(100) / 100;
+    if w > 0 {
+        d.fill_solid(
+            &Rectangle::new(BOOT_BAR.top_left, Size::new(w, BOOT_BAR.size.height)),
+            ACCENT,
+        )?;
+    }
     Ok(())
 }
 

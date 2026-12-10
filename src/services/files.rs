@@ -9,7 +9,7 @@ use static_cell::StaticCell;
 
 use crate::services::storage::{FS_BASE, FS_SIZE, RomFlash};
 
-pub const LABEL: &[u8; 11] = b"RUSTFW     ";
+pub const LABEL: &[u8; 11] = b"HIOS       ";
 pub const BOOT_LOG: &str = "BOOT.LOG";
 pub const BOOT_LOG_LIMIT: u32 = 32 * 1024;
 

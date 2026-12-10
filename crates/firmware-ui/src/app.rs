@@ -7,8 +7,8 @@ use heapless::{String, Vec};
 
 use crate::icons::{self, Icon};
 use crate::list::{ListChange, ListState};
-use crate::theme::VISIBLE_ROWS;
-use crate::widgets::{self, DialogView, RowView};
+use crate::theme::{COMPACT, ListLayout, TALL};
+use crate::widgets::{self, DialogView, Hint, Key, RowView};
 
 pub const BOOT_MS: u64 = 1200;
 const STACK_DEPTH: usize = 6;
@@ -21,9 +21,7 @@ pub enum AppId {
     Files,
     Diagnostics,
     Settings,
-    Usb,
     Ir,
-    Radio,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,25 +50,45 @@ impl Availability {
 struct HomeEntry {
     id: AppId,
     label: &'static str,
+    about: &'static str,
     icon: &'static Icon,
     availability: Availability,
+    subtitle: String<20>,
 }
 
 const fn entry(
     id: AppId,
     label: &'static str,
+    about: &'static str,
     icon: &'static Icon,
     availability: Availability,
 ) -> HomeEntry {
     HomeEntry {
         id,
         label,
+        about,
         icon,
         availability,
+        subtitle: String::new(),
     }
 }
 
-const HOME_LEN: usize = 9;
+impl HomeEntry {
+    fn subtitle(&self) -> &str {
+        if !self.subtitle.is_empty() {
+            return &self.subtitle;
+        }
+        match self.availability {
+            Availability::Ready => self.about,
+            Availability::Planned(_) => "Coming soon",
+            Availability::NotConnected => "Not connected",
+            Availability::Disabled => "Disabled",
+        }
+    }
+}
+
+const HOME_LEN: usize = 7;
+pub const TOAST_MS: u64 = 1500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -86,7 +104,7 @@ impl Screen {
     pub const fn title(self) -> &'static str {
         match self {
             Screen::Boot => "",
-            Screen::Home => "Home",
+            Screen::Home => widgets::OS_NAME,
             Screen::Diagnostics => "Diagnostics",
             Screen::Settings => "Settings",
             Screen::DisplayTest => "Display test",
@@ -143,6 +161,7 @@ pub struct Dirty {
     pub content: bool,
     pub rows: u32,
     pub dialog: bool,
+    pub footer: bool,
 }
 
 impl Dirty {
@@ -152,6 +171,7 @@ impl Dirty {
         content: false,
         rows: 0,
         dialog: false,
+        footer: false,
     };
 
     pub const FULL: Dirty = Dirty {
@@ -160,7 +180,12 @@ impl Dirty {
     };
 
     pub const fn is_empty(&self) -> bool {
-        !self.full && !self.status && !self.content && self.rows == 0 && !self.dialog
+        !self.full
+            && !self.status
+            && !self.content
+            && self.rows == 0
+            && !self.dialog
+            && !self.footer
     }
 
     pub fn merge(&mut self, other: Dirty) {
@@ -169,6 +194,14 @@ impl Dirty {
         self.content |= other.content;
         self.rows |= other.rows;
         self.dialog |= other.dialog;
+        self.footer |= other.footer;
+    }
+
+    const fn footer() -> Dirty {
+        Dirty {
+            footer: true,
+            ..Dirty::NONE
+        }
     }
 
     const fn status() -> Dirty {
@@ -253,6 +286,9 @@ pub struct UiApp {
     file_rows: Vec<FileRow, MAX_FILES>,
     apps: [HomeEntry; HOME_LEN],
     dialog: Option<Dialog>,
+    toast: Option<(String<20>, u64)>,
+    now_ms: u64,
+    boot_pct: u32,
     clock: String<10>,
     uptime_s: u32,
     info: SystemInfo,
@@ -270,31 +306,59 @@ impl UiApp {
             files: ListState::default(),
             file_rows: Vec::new(),
             apps: [
-                entry(AppId::Wifi, "Wi-Fi", &icons::WIFI, Availability::Planned(4)),
-                entry(AppId::Ble, "BLE", &icons::BLE, Availability::Planned(4)),
-                entry(AppId::Nfc, "NFC", &icons::NFC, Availability::NotConnected),
+                entry(
+                    AppId::Wifi,
+                    "Wi-Fi",
+                    "Networks",
+                    &icons::WIFI,
+                    Availability::Planned(4),
+                ),
+                entry(
+                    AppId::Ble,
+                    "Bluetooth",
+                    "Nearby devices",
+                    &icons::BLE,
+                    Availability::Planned(4),
+                ),
+                entry(
+                    AppId::Nfc,
+                    "NFC",
+                    "Cards and tags",
+                    &icons::NFC,
+                    Availability::NotConnected,
+                ),
+                entry(
+                    AppId::Ir,
+                    "Infrared",
+                    "Remotes",
+                    &icons::IR,
+                    Availability::Planned(6),
+                ),
                 entry(
                     AppId::Files,
                     "Files",
+                    "Internal storage",
                     &icons::FOLDER,
                     Availability::NotConnected,
                 ),
                 entry(
                     AppId::Diagnostics,
                     "Diagnostics",
+                    "System status",
                     &icons::CHART,
                     Availability::Ready,
                 ),
                 entry(
                     AppId::Settings,
                     "Settings",
+                    "Device options",
                     &icons::GEAR,
                     Availability::Ready,
                 ),
-                entry(AppId::Usb, "USB", &icons::USB, Availability::Disabled),
-                entry(AppId::Ir, "IR", &icons::IR, Availability::Disabled),
-                entry(AppId::Radio, "Radio", &icons::RADIO, Availability::Disabled),
             ],
+            toast: None,
+            now_ms: 0,
+            boot_pct: 0,
             dialog: None,
             clock: String::new(),
             uptime_s: 0,
@@ -333,21 +397,75 @@ impl UiApp {
             return Dirty::NONE;
         }
         self.apps[index].availability = availability;
-        if self.screen() != Screen::Home {
-            return Dirty::NONE;
-        }
-        if self.dialog.is_some() {
-            Dirty::content()
-        } else {
-            Dirty::rows(1 << index)
-        }
+        self.home_row_dirty(index)
     }
 
     pub fn tick(&mut self, now_ms: u64) -> Dirty {
-        if self.screen() == Screen::Boot && now_ms >= BOOT_MS {
-            self.go_home()
-        } else {
+        self.now_ms = now_ms;
+        let mut dirty = Dirty::NONE;
+        if let Some((_, until)) = &self.toast
+            && now_ms >= *until
+        {
+            self.toast = None;
+            dirty.merge(Dirty::footer());
+        }
+        if self.screen() == Screen::Boot {
+            if now_ms >= BOOT_MS {
+                dirty.merge(self.go_home());
+            } else {
+                let pct = (now_ms * 10 / BOOT_MS) as u32 * 10;
+                if pct != self.boot_pct {
+                    self.boot_pct = pct;
+                    dirty.merge(Dirty::content());
+                }
+            }
+        }
+        dirty
+    }
+
+    pub fn show_toast(&mut self, text: &str) -> Dirty {
+        let mut msg: String<20> = String::new();
+        for ch in text.chars() {
+            if msg.push(ch).is_err() {
+                break;
+            }
+        }
+        self.toast = Some((msg, self.now_ms + TOAST_MS));
+        if self.screen() == Screen::Boot {
             Dirty::NONE
+        } else {
+            Dirty::footer()
+        }
+    }
+
+    pub fn toast(&self) -> Option<&str> {
+        self.toast.as_ref().map(|(t, _)| t.as_str())
+    }
+
+    pub fn set_subtitle(&mut self, id: AppId, text: &str) -> Dirty {
+        let Some(index) = self.apps.iter().position(|e| e.id == id) else {
+            return Dirty::NONE;
+        };
+        let mut sub: String<20> = String::new();
+        for ch in text.chars() {
+            if sub.push(ch).is_err() {
+                break;
+            }
+        }
+        if self.apps[index].subtitle == sub {
+            return Dirty::NONE;
+        }
+        self.apps[index].subtitle = sub;
+        self.home_row_dirty(index)
+    }
+
+    fn home_row_dirty(&self, index: usize) -> Dirty {
+        if self.screen() != Screen::Home {
+            Dirty::NONE
+        } else if self.dialog.is_some() {
+            Dirty::content()
+        } else {
+            Dirty::rows(1 << index)
         }
     }
 
@@ -444,13 +562,18 @@ impl UiApp {
         Dirty::FULL
     }
 
-    fn list_nav(state: &mut ListState, len: usize, button: Button) -> Option<Dirty> {
+    fn list_nav(
+        state: &mut ListState,
+        len: usize,
+        layout: ListLayout,
+        button: Button,
+    ) -> Option<Dirty> {
         let delta = match button {
             Button::Up => -1,
             Button::Down => 1,
             _ => return None,
         };
-        Some(match state.move_by(delta, len) {
+        Some(match state.move_by(delta, len, layout.visible) {
             ListChange::None => Dirty::NONE,
             ListChange::Rows { old, new } => Dirty::rows((1 << old) | (1 << new)),
             ListChange::Scrolled => Dirty::content(),
@@ -458,7 +581,7 @@ impl UiApp {
     }
 
     fn handle_home(&mut self, button: Button) -> UiOutput {
-        if let Some(d) = Self::list_nav(&mut self.home, HOME_LEN, button) {
+        if let Some(d) = Self::list_nav(&mut self.home, HOME_LEN, TALL, button) {
             return d.into();
         }
         if !matches!(button, Button::Ok | Button::Right) {
@@ -478,8 +601,8 @@ impl UiApp {
             (Availability::Ready, _) => {
                 self.info_dialog(label, format_args!("Not implemented\nyet"))
             }
-            (Availability::Planned(sprint), _) => {
-                self.info_dialog(label, format_args!("Coming in\nSprint {sprint}"))
+            (Availability::Planned(_), _) => {
+                self.info_dialog(label, format_args!("Coming in a\nfuture update"))
             }
             (Availability::NotConnected, _) => {
                 self.info_dialog(label, format_args!("Module not\nconnected"))
@@ -492,7 +615,7 @@ impl UiApp {
     }
 
     fn handle_files(&mut self, button: Button) -> UiOutput {
-        if let Some(d) = Self::list_nav(&mut self.files, self.file_rows.len(), button) {
+        if let Some(d) = Self::list_nav(&mut self.files, self.file_rows.len(), COMPACT, button) {
             return d.into();
         }
         match button {
@@ -534,7 +657,7 @@ impl UiApp {
     }
 
     fn handle_settings(&mut self, button: Button) -> UiOutput {
-        if let Some(d) = Self::list_nav(&mut self.settings, SETTINGS_ITEMS.len(), button) {
+        if let Some(d) = Self::list_nav(&mut self.settings, SETTINGS_ITEMS.len(), COMPACT, button) {
             return d.into();
         }
         match button {
@@ -544,7 +667,7 @@ impl UiApp {
                     let version = self.version;
                     self.info_dialog(
                         "About",
-                        format_args!("Rust FW v{version}\nESP32-S3 N16R8\nesp-hal + Embassy"),
+                        format_args!("Hi OS v{version}\nESP32-S3 N16R8\nRust + Embassy"),
                     )
                     .into()
                 }
@@ -655,7 +778,8 @@ impl UiApp {
         RowView {
             icon: Some(e.icon),
             label: e.label,
-            tag: e.availability.tag(),
+            subtitle: e.subtitle(),
+            tag: if e.availability.is_ready() { ">" } else { "" },
             enabled: e.availability.is_ready(),
         }
     }
@@ -664,6 +788,7 @@ impl UiApp {
         RowView {
             icon: None,
             label: SETTINGS_ITEMS[index],
+            subtitle: "",
             tag: ">",
             enabled: true,
         }
@@ -674,24 +799,26 @@ impl UiApp {
             Some(row) => RowView {
                 icon: None,
                 label: &row.entry.name,
+                subtitle: "",
                 tag: &row.tag,
                 enabled: true,
             },
             None => RowView {
                 icon: None,
                 label: "",
+                subtitle: "",
                 tag: "",
                 enabled: false,
             },
         }
     }
 
-    fn list_view(&self) -> Option<(&ListState, usize)> {
+    fn list_view(&self) -> Option<(&ListState, usize, ListLayout)> {
         match self.screen() {
-            Screen::Home => Some((&self.home, HOME_LEN)),
-            Screen::Settings => Some((&self.settings, SETTINGS_ITEMS.len())),
+            Screen::Home => Some((&self.home, HOME_LEN, TALL)),
+            Screen::Settings => Some((&self.settings, SETTINGS_ITEMS.len(), COMPACT)),
             Screen::Files if !self.file_rows.is_empty() => {
-                Some((&self.files, self.file_rows.len()))
+                Some((&self.files, self.file_rows.len(), COMPACT))
             }
             _ => None,
         }
@@ -714,6 +841,9 @@ impl UiApp {
             if dirty.full {
                 widgets::boot_screen(d, self.version)?;
             }
+            if dirty.full || dirty.content {
+                widgets::boot_progress(d, self.boot_pct)?;
+            }
             return Ok(());
         }
         if screen == Screen::DisplayTest {
@@ -725,6 +855,9 @@ impl UiApp {
 
         if dirty.full || dirty.status {
             widgets::status_bar(d, screen.title(), &self.clock)?;
+        }
+        if dirty.full || dirty.content || dirty.dialog || dirty.footer {
+            widgets::footer(d, self.hints(), self.toast())?;
         }
         if dirty.full || dirty.content {
             self.render_content(d)?;
@@ -747,22 +880,64 @@ impl UiApp {
         Ok(())
     }
 
+    fn hints(&self) -> &'static [Hint] {
+        const MOVE: Hint = Hint {
+            key: Key::UpDown,
+            label: "Move",
+        };
+        const OPEN: Hint = Hint {
+            key: Key::Ok,
+            label: "Open",
+        };
+        const BACK: Hint = Hint {
+            key: Key::Back,
+            label: "Back",
+        };
+        const CHOOSE: Hint = Hint {
+            key: Key::UpDown,
+            label: "Choose",
+        };
+        const CONFIRM: Hint = Hint {
+            key: Key::Ok,
+            label: "OK",
+        };
+        const CLOSE: Hint = Hint {
+            key: Key::Ok,
+            label: "Close",
+        };
+        if let Some(dialog) = &self.dialog {
+            return if dialog.buttons.len() > 1 {
+                &[CHOOSE, CONFIRM]
+            } else {
+                &[CLOSE]
+            };
+        }
+        match self.screen() {
+            Screen::Home => &[MOVE, OPEN],
+            Screen::Settings => &[MOVE, OPEN, BACK],
+            Screen::Files if self.file_rows.is_empty() => &[BACK],
+            Screen::Files => &[MOVE, OPEN, BACK],
+            _ => &[BACK],
+        }
+    }
+
     fn render_content<D>(&self, d: &mut D) -> Result<(), D::Error>
     where
         D: DrawTarget<Color = Rgb565>,
     {
-        if let Some((state, len)) = self.list_view() {
+        if let Some((state, len, layout)) = self.list_view() {
             let mut drawn = 0;
-            for slot in 0..VISIBLE_ROWS {
+            for slot in 0..layout.visible {
                 let index = state.scroll + slot;
                 if index >= len {
                     break;
                 }
-                widgets::list_row(d, slot, &self.row_view(index), index == state.selected)?;
+                let row = self.row_view(index);
+                widgets::list_row(d, layout, slot, &row, index == state.selected)?;
                 drawn += 1;
             }
-            widgets::list_filler(d, drawn)?;
-            return widgets::scrollbar(d, len, state.scroll);
+            widgets::list_filler(d, layout, drawn)?;
+            return widgets::scrollbar(d, layout, len, state.scroll);
         }
 
         match self.screen() {
@@ -779,15 +954,16 @@ impl UiApp {
     where
         D: DrawTarget<Color = Rgb565>,
     {
-        let Some((state, len)) = self.list_view() else {
+        let Some((state, len, layout)) = self.list_view() else {
             return Ok(());
         };
         for index in 0..len.min(32) {
             if mask & (1 << index) == 0 {
                 continue;
             }
-            if let Some(slot) = state.slot_of(index) {
-                widgets::list_row(d, slot, &self.row_view(index), index == state.selected)?;
+            if let Some(slot) = state.slot_of(index, layout.visible) {
+                let row = self.row_view(index);
+                widgets::list_row(d, layout, slot, &row, index == state.selected)?;
             }
         }
         Ok(())
@@ -857,7 +1033,8 @@ mod tests {
     fn boot_waits_then_goes_home() {
         let mut app = UiApp::new("0.1.0");
         assert_eq!(app.screen(), Screen::Boot);
-        assert!(app.tick(BOOT_MS - 1).is_empty());
+        assert_eq!(app.tick(BOOT_MS / 2), Dirty::content());
+        assert!(app.tick(BOOT_MS / 2 + 1).is_empty());
         assert_eq!(app.tick(BOOT_MS), Dirty::FULL);
         assert_eq!(app.screen(), Screen::Home);
     }
@@ -891,7 +1068,7 @@ mod tests {
     #[test]
     fn scrolling_marks_content() {
         let mut app = booted();
-        for _ in 0..VISIBLE_ROWS - 1 {
+        for _ in 0..TALL.visible - 1 {
             app.handle(press(Button::Down));
         }
         assert_eq!(app.handle(press(Button::Down)).dirty, Dirty::content());
@@ -919,7 +1096,7 @@ mod tests {
     #[test]
     fn unavailable_apps_show_dialog_and_back_closes_it() {
         let mut app = booted();
-        for id in [AppId::Wifi, AppId::Nfc, AppId::Usb] {
+        for id in [AppId::Wifi, AppId::Nfc, AppId::Ir] {
             select(&mut app, id);
             assert_eq!(app.handle(press(Button::Ok)).dirty, Dirty::dialog());
             assert!(app.has_dialog());
