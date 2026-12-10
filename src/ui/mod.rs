@@ -4,7 +4,7 @@ mod info;
 mod persist;
 
 use embassy_time::{Duration, Instant, with_timeout};
-use firmware_ui::{Dirty, Screen, UiApp};
+use firmware_ui::{AppId, Availability, Dirty, Screen, UiApp};
 use log::info;
 
 use crate::drivers::buttons::EVENTS;
@@ -23,6 +23,14 @@ pub const STATS_PERIOD_MS: u64 = 1000;
 pub async fn run(mut tft: Option<Tft>, statics: StaticInfo, mut persist: Persist) -> ! {
     let mut app = UiApp::new(env!("CARGO_PKG_VERSION"));
     persist.sync_availability(&mut app);
+    app.set_availability(
+        AppId::Nfc,
+        if statics.nfc_found {
+            Availability::Planned(5)
+        } else {
+            Availability::NotConnected
+        },
+    );
     draw(&mut tft, &app, Dirty::FULL);
 
     let events = EVENTS.receiver();

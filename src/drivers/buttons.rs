@@ -9,6 +9,7 @@ use crate::board::ButtonPins;
 
 pub const POLL_MS: u64 = 5;
 pub const QUEUE_DEPTH: usize = 16;
+pub const BUTTONS: usize = 4;
 
 pub type EventChannel = Channel<CriticalSectionRawMutex, ButtonEvent, QUEUE_DEPTH>;
 pub type EventReceiver = Receiver<'static, CriticalSectionRawMutex, ButtonEvent, QUEUE_DEPTH>;
@@ -16,7 +17,7 @@ pub type EventReceiver = Receiver<'static, CriticalSectionRawMutex, ButtonEvent,
 pub static EVENTS: EventChannel = Channel::new();
 
 pub struct Buttons {
-    inputs: [(Button, Input<'static>); 6],
+    inputs: [(Button, Input<'static>); BUTTONS],
 }
 
 impl Buttons {
@@ -26,8 +27,6 @@ impl Buttons {
             inputs: [
                 (Button::Up, Input::new(pins.up, cfg)),
                 (Button::Down, Input::new(pins.down, cfg)),
-                (Button::Left, Input::new(pins.left, cfg)),
-                (Button::Right, Input::new(pins.right, cfg)),
                 (Button::Ok, Input::new(pins.ok, cfg)),
                 (Button::Back, Input::new(pins.back, cfg)),
             ],
@@ -44,7 +43,7 @@ impl Buttons {
 
 #[embassy_executor::task]
 pub async fn button_task(buttons: Buttons) -> ! {
-    let mut debouncers = [Debouncer::new(DebounceConfig::default()); 6];
+    let mut debouncers = [Debouncer::new(DebounceConfig::default()); BUTTONS];
     let mut ticker = Ticker::every(Duration::from_millis(POLL_MS));
     let mut dropped: u32 = 0;
 

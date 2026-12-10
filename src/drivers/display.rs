@@ -15,10 +15,10 @@ use crate::board::DisplayPins;
 
 pub const WIDTH: u16 = 128;
 pub const HEIGHT: u16 = 160;
-pub const OFFSET_X: u16 = 0;
-pub const OFFSET_Y: u16 = 0;
+pub const OFFSET_X: u16 = 2;
+pub const OFFSET_Y: u16 = 1;
 pub const COLOR_ORDER: ColorOrder = ColorOrder::Rgb;
-pub const INVERT: ColorInversion = ColorInversion::Normal;
+pub const INVERT: ColorInversion = ColorInversion::Inverted;
 pub const ROTATION: Rotation = Rotation::Deg0;
 pub const SPI_MHZ: u32 = 26;
 
@@ -32,6 +32,7 @@ pub enum DisplayError {
 }
 
 static BUFFER: StaticCell<[u8; 512]> = StaticCell::new();
+static BACKLIGHT: StaticCell<Output<'static>> = StaticCell::new();
 
 pub fn init(pins: DisplayPins) -> Result<Tft, DisplayError> {
     let config = Config::default()
@@ -45,6 +46,11 @@ pub fn init(pins: DisplayPins) -> Result<Tft, DisplayError> {
     let cs = Output::new(pins.cs, Level::High, OutputConfig::default());
     let dc = Output::new(pins.dc, Level::Low, OutputConfig::default());
     let rst = Output::new(pins.rst, Level::High, OutputConfig::default());
+    BACKLIGHT.init(Output::new(
+        pins.backlight,
+        Level::High,
+        OutputConfig::default(),
+    ));
 
     let device = ExclusiveDevice::new(spi, cs, Delay::new()).map_err(|_| DisplayError::Spi)?;
     let buffer = BUFFER.init([0; 512]);

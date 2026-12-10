@@ -19,7 +19,7 @@ use heapless::String;
 use log::{error, info, warn};
 use rust_firmware::board::Board;
 use rust_firmware::drivers::buttons::{self, Buttons};
-use rust_firmware::drivers::{console, display};
+use rust_firmware::drivers::{console, display, i2c, pn532};
 use rust_firmware::runtime;
 use rust_firmware::services::files::{self, Files};
 use rust_firmware::services::storage;
@@ -131,6 +131,30 @@ async fn main(spawner: Spawner) -> ! {
         info!("Console keys: w/s/a/d move, e ok, q back, Q long back, l export log, f list files");
     }
 
+    let nfc_found = match i2c::init(board.i2c) {
+        Some(mut bus) => {
+            if i2c::probe(&mut bus, i2c::PN532_ADDR) {
+                match pn532::firmware_version(&mut bus) {
+                    Ok(v) => {
+                        info!(
+                            "PN532 found: IC {:#04x}, firmware {}.{}, support {:#04x}",
+                            v.ic, v.version, v.revision, v.support
+                        );
+                        true
+                    }
+                    Err(e) => {
+                        warn!("PN532 at {:#04x} did not answer: {e:?}", i2c::PN532_ADDR);
+                        false
+                    }
+                }
+            } else {
+                warn!("PN532 not found on I2C");
+                false
+            }
+        }
+        None => false,
+    };
+
     let tft = match display::init(board.display) {
         Ok(tft) => {
             info!(
@@ -152,6 +176,7 @@ async fn main(spawner: Spawner) -> ! {
             psram_kb: (psram_size / 1024) as u32,
             cpu_mhz: 240,
             reset,
+            nfc_found,
         },
         Persist {
             store,

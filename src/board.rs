@@ -1,24 +1,23 @@
 use esp_hal::peripherals::{
-    FLASH, GPIO6, GPIO7, GPIO8, GPIO9, GPIO10, GPIO11, GPIO12, GPIO15, GPIO16, GPIO17, GPIO18,
-    GPIO44, PSRAM, Peripherals, SPI2, TIMG0, TIMG1, UART1,
+    FLASH, GPIO4, GPIO5, GPIO8, GPIO9, GPIO10, GPIO11, GPIO12, GPIO13, GPIO15, GPIO16, GPIO17,
+    GPIO18, GPIO44, I2C0, PSRAM, Peripherals, SPI2, TIMG0, TIMG1, UART1,
 };
 
 pub struct DisplayPins {
     pub spi: SPI2<'static>,
-    pub sck: GPIO12<'static>,
-    pub mosi: GPIO11<'static>,
-    pub cs: GPIO10<'static>,
-    pub dc: GPIO9<'static>,
-    pub rst: GPIO8<'static>,
+    pub sck: GPIO18<'static>,
+    pub mosi: GPIO17<'static>,
+    pub cs: GPIO15<'static>,
+    pub dc: GPIO16<'static>,
+    pub rst: GPIO4<'static>,
+    pub backlight: GPIO5<'static>,
 }
 
 pub struct ButtonPins {
-    pub up: GPIO15<'static>,
-    pub right: GPIO16<'static>,
-    pub left: GPIO17<'static>,
-    pub ok: GPIO18<'static>,
-    pub down: GPIO6<'static>,
-    pub back: GPIO7<'static>,
+    pub up: GPIO10<'static>,
+    pub down: GPIO11<'static>,
+    pub ok: GPIO12<'static>,
+    pub back: GPIO13<'static>,
 }
 
 pub struct ConsolePins {
@@ -26,10 +25,17 @@ pub struct ConsolePins {
     pub rx: GPIO44<'static>,
 }
 
+pub struct I2cPins {
+    pub i2c: I2C0<'static>,
+    pub sda: GPIO8<'static>,
+    pub scl: GPIO9<'static>,
+}
+
 pub struct Board {
     pub display: DisplayPins,
     pub buttons: ButtonPins,
     pub console: ConsolePins,
+    pub i2c: I2cPins,
     pub flash: FLASH<'static>,
     pub psram: PSRAM<'static>,
     pub timg0: TIMG0<'static>,
@@ -41,23 +47,27 @@ impl Board {
         Self {
             display: DisplayPins {
                 spi: p.SPI2,
-                sck: p.GPIO12,
-                mosi: p.GPIO11,
-                cs: p.GPIO10,
-                dc: p.GPIO9,
-                rst: p.GPIO8,
+                sck: p.GPIO18,
+                mosi: p.GPIO17,
+                cs: p.GPIO15,
+                dc: p.GPIO16,
+                rst: p.GPIO4,
+                backlight: p.GPIO5,
             },
             buttons: ButtonPins {
-                up: p.GPIO15,
-                right: p.GPIO16,
-                left: p.GPIO17,
-                ok: p.GPIO18,
-                down: p.GPIO6,
-                back: p.GPIO7,
+                up: p.GPIO10,
+                down: p.GPIO11,
+                ok: p.GPIO12,
+                back: p.GPIO13,
             },
             console: ConsolePins {
                 uart: p.UART1,
                 rx: p.GPIO44,
+            },
+            i2c: I2cPins {
+                i2c: p.I2C0,
+                sda: p.GPIO8,
+                scl: p.GPIO9,
             },
             flash: p.FLASH,
             psram: p.PSRAM,
