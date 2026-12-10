@@ -7,5 +7,6 @@ pub mod theme;
 pub mod widgets;
 
 pub use app::{
-    AppId, Availability, Command, Dirty, FileEntry, MAX_FILES, Screen, SystemInfo, UiApp, UiOutput,
+    AppId, Availability, Command, Dirty, FileEntry, MAX_FILES, MAX_NETWORKS, Network, Screen,
+    SystemInfo, UiApp, UiOutput, WifiStatus,
 };

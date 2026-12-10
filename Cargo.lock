@@ -393,6 +393,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "docsplay"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8547ea80db62c5bb9d7796fcce5e6e07d1136bdc1a02269095061e806758fab4"
+dependencies = [
+ "docsplay-macros",
+]
+
+[[package]]
+name = "docsplay-macros"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11772ed3eb3db124d826f3abeadf5a791a557f62c19b123e3f07288158a71fdd"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "document-features"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -464,6 +484,29 @@ checksum = "7f10ce10a4dfdf6402d8e9bd63128986b96a736b1a0a6680547ed2ac55d55dba"
 dependencies = [
  "num-traits",
 ]
+
+[[package]]
+name = "embassy-net"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "347bc855bdbdf50ed9c5a1d80e8204badb0ba149b8732dde38e1e9708ed9d313"
+dependencies = [
+ "document-features",
+ "embassy-net-driver",
+ "embassy-sync 0.8.0",
+ "embassy-time",
+ "embedded-io-async 0.7.0",
+ "embedded-nal-async",
+ "heapless 0.9.4",
+ "managed",
+ "smoltcp",
+]
+
+[[package]]
+name = "embassy-net-driver"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "524eb3c489760508f71360112bca70f6e53173e6fe48fc5f0efd0f5ab217751d"
 
 [[package]]
 name = "embassy-sync"
@@ -646,6 +689,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "embedded-nal"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c56a28be191a992f28f178ec338a0bf02f63d7803244add736d026a471e6ed77"
+dependencies = [
+ "nb 1.1.0",
+]
+
+[[package]]
+name = "embedded-nal-async"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb5a1bd585135d302f8f6d7de329310938093da6271b37a6c94b8798795c0c6d"
+dependencies = [
+ "embedded-io-async 0.7.0",
+ "embedded-nal",
+]
+
+[[package]]
 name = "embedded-sdmmc"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -720,8 +782,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "esp-alloc"
 version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "838c35aa9bfd71ca0b53366f4fe401803df618120d788bbc59ced5c80cf48c08"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "allocator-api2",
  "document-features",
@@ -736,8 +797,7 @@ dependencies = [
 [[package]]
 name = "esp-backtrace"
 version = "0.21.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbacad521128f349f2516db50bd73f663d9104bea225e32b0202b1c4a43b77fc"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "document-features",
  "esp-config",
@@ -752,8 +812,7 @@ dependencies = [
 [[package]]
 name = "esp-bootloader-esp-idf"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ab29fbac6e381319df12f943869c98846be35face209e3cbac2cc1aa7333ab2"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "document-features",
  "esp-config",
@@ -770,8 +829,7 @@ dependencies = [
 [[package]]
 name = "esp-config"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "148808e2a80179f9e5b27415e550305bbeb587ece926fa3c30222c8cae94625c"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "document-features",
  "esp-metadata-generated",
@@ -783,8 +841,7 @@ dependencies = [
 [[package]]
 name = "esp-hal"
 version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4674fd3b84d1c4bc941ce78d18961aca1121f80de7b339de87929b40541f88f"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "bitfield",
  "bytemuck",
@@ -848,8 +905,7 @@ dependencies = [
 [[package]]
 name = "esp-hal-procmacros"
 version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6713bc004d57f9bf3151b5ec39d0cd2388c3d5ef5432629dcdc5432dbe46f607"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "document-features",
  "object",
@@ -863,17 +919,30 @@ dependencies = [
 [[package]]
 name = "esp-metadata-generated"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2f9af13bb77c04aff7e7baea05f315a4175187b39c4f501531bad0f9b251c70"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "somni-template",
 ]
 
 [[package]]
+name = "esp-phy"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
+dependencies = [
+ "document-features",
+ "esp-config",
+ "esp-hal",
+ "esp-metadata-generated",
+ "esp-sync",
+ "esp-wifi-sys-esp32s3",
+ "esp32s3",
+ "log",
+]
+
+[[package]]
 name = "esp-println"
 version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7fe9d09d5ad0733bef29d8731dda74085bfa003f6c81ece077d2aa5db9128aa3"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "document-features",
  "esp-metadata-generated",
@@ -883,10 +952,64 @@ dependencies = [
 ]
 
 [[package]]
+name = "esp-radio"
+version = "1.0.0-beta.2"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
+dependencies = [
+ "allocator-api2",
+ "docsplay",
+ "document-features",
+ "embassy-net-driver",
+ "embassy-sync 0.9.0",
+ "embedded-io 0.6.1",
+ "embedded-io 0.7.1",
+ "embedded-io-async 0.6.1",
+ "embedded-io-async 0.7.0",
+ "enumset",
+ "esp-alloc",
+ "esp-config",
+ "esp-hal",
+ "esp-hal-procmacros",
+ "esp-metadata-generated",
+ "esp-phy",
+ "esp-radio-rtos-driver",
+ "esp-rom-sys",
+ "esp-sync",
+ "esp-wifi-sys-esp32",
+ "esp-wifi-sys-esp32c2",
+ "esp-wifi-sys-esp32c3",
+ "esp-wifi-sys-esp32c5",
+ "esp-wifi-sys-esp32c6",
+ "esp-wifi-sys-esp32c61",
+ "esp-wifi-sys-esp32h2",
+ "esp-wifi-sys-esp32h4",
+ "esp-wifi-sys-esp32s2",
+ "esp-wifi-sys-esp32s3",
+ "esp-wifi-sys-esp32s31",
+ "esp32s3",
+ "instability",
+ "log",
+ "num-derive",
+ "num-traits",
+ "portable-atomic",
+ "portable_atomic_enum",
+ "xarxa-driver",
+ "xtensa-lx-rt",
+]
+
+[[package]]
+name = "esp-radio-rtos-driver"
+version = "0.5.0"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
+dependencies = [
+ "esp-sync",
+ "portable-atomic",
+]
+
+[[package]]
 name = "esp-riscv-rt"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5d170a51d61a382bfa819fae4a70bdc5006e8a2f932819778fbe2cc8b63ff59"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "document-features",
  "riscv",
@@ -896,8 +1019,7 @@ dependencies = [
 [[package]]
 name = "esp-rom-sys"
 version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42cdf84a2235074b9a03b9effd92d86f71cd6585991d96694f6f2b6f937a6d0b"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "document-features",
  "esp-metadata-generated",
@@ -907,8 +1029,7 @@ dependencies = [
 [[package]]
 name = "esp-rtos"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80b5f19329207f8380c5de01abd80a3d29d4a2219500c93d44c8283d01127d59"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "allocator-api2",
  "defmt",
@@ -921,6 +1042,7 @@ dependencies = [
  "esp-hal",
  "esp-hal-procmacros",
  "esp-metadata-generated",
+ "esp-radio-rtos-driver",
  "esp-riscv-rt",
  "esp-rom-sys",
  "esp-sync",
@@ -933,8 +1055,7 @@ dependencies = [
 [[package]]
 name = "esp-storage"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2799898c6cd8e92aa1ec2cc77337717d8c5535c8228b4aa48c998f608a12981"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "document-features",
  "esp-hal",
@@ -948,8 +1069,7 @@ dependencies = [
 [[package]]
 name = "esp-sync"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0ad3b5b0bddac18f240d78f25fcbafd0b44c4d1f6130a734e281fc69439663d"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "document-features",
  "embassy-sync 0.8.0",
@@ -958,6 +1078,94 @@ dependencies = [
  "mutex-traits",
  "riscv",
  "xtensa-lx",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32c2"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32c3"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32c5"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32c6"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32c61"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32h2"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32h4"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32s2"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32s3"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "esp-wifi-sys-esp32s31"
+version = "0.3.0"
+source = "git+https://github.com/esp-rs/esp-wifi-sys.git?rev=34d9bb1#34d9bb19fba5ec5fa8a68d340a1081877bd88c97"
+dependencies = [
+ "log",
 ]
 
 [[package]]
@@ -1361,6 +1569,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "managed"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d"
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1443,6 +1657,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-derive"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed3955f1a9c7c0c15e092f9c887db08b1fc683305fdf6eb6684f22555355e202"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1516,6 +1741,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "portable_atomic_enum"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "30d48f60c43e0120bb2bb48589a16d4bed2f4b911be41e299f2d0fc0e0e20885"
+dependencies = [
+ "portable-atomic",
+ "portable_atomic_enum_macros",
+]
+
+[[package]]
+name = "portable_atomic_enum_macros"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a33fa6ec7f2047f572d49317cca19c87195de99c6e5b6ee492da701cfe02b053"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1657,6 +1903,8 @@ version = "0.1.0"
 dependencies = [
  "critical-section",
  "embassy-executor",
+ "embassy-futures",
+ "embassy-net",
  "embassy-sync 0.9.0",
  "embassy-time",
  "embedded-graphics",
@@ -1668,6 +1916,7 @@ dependencies = [
  "esp-bootloader-esp-idf",
  "esp-hal",
  "esp-println",
+ "esp-radio",
  "esp-rtos",
  "esp-storage",
  "firmware-core",
@@ -1788,6 +2037,19 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "smoltcp"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f73d40463bba65efc9adc6370b56df76d563cc46e2482bba58351b4afb7535e"
+dependencies = [
+ "bitflags 1.3.2",
+ "byteorder",
+ "cfg-if",
+ "heapless 0.9.4",
+ "managed",
+]
 
 [[package]]
 name = "somni-expr"
@@ -2159,10 +2421,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "xarxa-driver"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62f8d7643968c61ee94501a2ca16fe40d24354aeaa17168422000567056f9a15"
+dependencies = [
+ "document-features",
+]
+
+[[package]]
 name = "xtensa-lx"
 version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e012d667b0aa6d2592ace8ef145a98bff3e76cca7a644f4181ecd7a916ed289b"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "critical-section",
 ]
@@ -2170,8 +2440,7 @@ dependencies = [
 [[package]]
 name = "xtensa-lx-rt"
 version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c85ae5fa56df057df6a4a4dd79bf87a8f72a306b1f606ee88f4a54506a19edc"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "document-features",
  "xtensa-lx",
@@ -2181,8 +2450,7 @@ dependencies = [
 [[package]]
 name = "xtensa-lx-rt-proc-macros"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96fb42cd29c42f8744c74276e9f5bee7b06685bbe5b88df891516d72cb320450"
+source = "git+https://github.com/esp-rs/esp-hal?tag=esp-rtos-v0.5.0#7d67ff719af9d2b1cc31131898a4b76b110c7107"
 dependencies = [
  "proc-macro2",
  "quote",

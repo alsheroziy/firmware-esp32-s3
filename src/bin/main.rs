@@ -22,7 +22,7 @@ use rust_firmware::drivers::buttons::{self, Buttons};
 use rust_firmware::drivers::{console, display, i2c, pn532};
 use rust_firmware::runtime;
 use rust_firmware::services::files::{self, Files};
-use rust_firmware::services::storage;
+use rust_firmware::services::{storage, wifi};
 use rust_firmware::ui::{self, Persist, StaticInfo};
 
 extern crate alloc;
@@ -61,6 +61,7 @@ async fn main(spawner: Spawner) -> ! {
     }
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65552);
+    esp_alloc::heap_allocator!(size: 96 * 1024);
 
     let board = Board::new(peripherals);
 
@@ -111,6 +112,8 @@ async fn main(spawner: Spawner) -> ! {
     let wdt = runtime::watchdog(board.timg1);
     spawn(&spawner, "watchdog", runtime::watchdog_task(wdt));
     info!("Watchdog armed: {}s timeout", runtime::WATCHDOG_TIMEOUT_S);
+
+    let wifi_ok = wifi::start(&spawner, board.wifi);
 
     let buttons = Buttons::new(board.buttons);
     for button in buttons.stuck_low() {
@@ -173,6 +176,7 @@ async fn main(spawner: Spawner) -> ! {
             cpu_mhz: 240,
             reset,
             nfc,
+            wifi: wifi_ok,
         },
         Persist {
             store,

@@ -2,6 +2,7 @@ mod commands;
 mod draw;
 mod info;
 mod persist;
+mod wifi_link;
 
 use core::fmt::Write;
 use embassy_time::{Duration, Instant, with_timeout};
@@ -12,6 +13,7 @@ use log::info;
 use crate::drivers::buttons::EVENTS;
 use crate::drivers::console::COMMANDS;
 use crate::drivers::display::Tft;
+use crate::services::wifi;
 
 pub use info::StaticInfo;
 pub use persist::Persist;
@@ -21,6 +23,7 @@ use draw::draw;
 
 pub const POLL_MS: u64 = 100;
 pub const STATS_PERIOD_MS: u64 = 1000;
+pub const TZ_OFFSET_S: u64 = 5 * 3600;
 
 pub async fn run(mut tft: Option<Tft>, statics: StaticInfo, mut persist: Persist) -> ! {
     let mut app = UiApp::new(env!("CARGO_PKG_VERSION"));
@@ -36,6 +39,10 @@ pub async fn run(mut tft: Option<Tft>, statics: StaticInfo, mut persist: Persist
             app.set_availability(AppId::Nfc, Availability::NotConnected);
         }
     }
+    if statics.wifi {
+        app.set_availability(AppId::Wifi, Availability::Ready);
+    }
+    let mut wifi_link = wifi_link::WifiLink::default();
     draw(&mut tft, &app, Dirty::FULL);
 
     let events = EVENTS.receiver();
@@ -62,6 +69,10 @@ pub async fn run(mut tft: Option<Tft>, statics: StaticInfo, mut persist: Persist
             }
         }
 
+        while let Ok(event) = wifi::EVENTS.try_receive() {
+            dirty.merge(wifi_link.apply(&mut app, event));
+        }
+
         while let Ok(command) = COMMANDS.try_receive() {
             commands::run_console(command, &persist);
         }
@@ -70,6 +81,7 @@ pub async fn run(mut tft: Option<Tft>, statics: StaticInfo, mut persist: Persist
         dirty.merge(app.tick(now.as_millis()));
         if now >= next_stats {
             next_stats = now + Duration::from_millis(STATS_PERIOD_MS);
+            app.set_time_of_day(wifi::unix_time().map(|t| ((t + TZ_OFFSET_S) % 86_400) as u32));
             dirty.merge(app.set_uptime(now.as_secs() as u32));
             dirty.merge(app.set_system_info(info::system_info(&statics, &persist.settings)));
         }

@@ -7,7 +7,7 @@ use heapless::{String, Vec};
 
 use crate::icons::{self, Icon};
 use crate::list::{ListChange, ListState};
-use crate::theme::{COMPACT, ListLayout, TALL};
+use crate::theme::{COMPACT, ListLayout, ROW_W, TALL};
 use crate::widgets::{self, DialogView, Hint, Key, RowView};
 
 pub const BOOT_MS: u64 = 1200;
@@ -88,6 +88,7 @@ impl HomeEntry {
 }
 
 const HOME_LEN: usize = 7;
+const STATUS_TEXT_X: usize = 5 + icons::SIZE as usize + 6;
 pub const TOAST_MS: u64 = 1500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +99,7 @@ pub enum Screen {
     Settings,
     DisplayTest,
     Files,
+    Wifi,
 }
 
 impl Screen {
@@ -109,6 +111,7 @@ impl Screen {
             Screen::Settings => "Settings",
             Screen::DisplayTest => "Display test",
             Screen::Files => "Files",
+            Screen::Wifi => "Wi-Fi",
         }
     }
 }
@@ -146,12 +149,100 @@ fn size_text(size: u32) -> String<8> {
     out
 }
 
+pub const MAX_NETWORKS: usize = 16;
+const WIFI_FIXED_ROWS: usize = 2;
+const CHAR_W: usize = 6;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WifiStatus {
+    Idle,
+    Scanning,
+    Connecting(String<32>),
+    Connected { ssid: String<32>, ip: String<16> },
+    Failed(String<32>),
+}
+
+impl WifiStatus {
+    const fn tag(&self) -> &'static str {
+        match self {
+            WifiStatus::Idle | WifiStatus::Scanning => "",
+            WifiStatus::Connecting(_) => "...",
+            WifiStatus::Connected { .. } => "OK",
+            WifiStatus::Failed(_) => "fail",
+        }
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            WifiStatus::Idle => "Not connected",
+            WifiStatus::Scanning => "Scanning...",
+            WifiStatus::Connecting(ssid)
+            | WifiStatus::Connected { ssid, .. }
+            | WifiStatus::Failed(ssid) => ssid,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Network {
+    pub ssid: String<32>,
+    pub rssi: i8,
+    pub secure: bool,
+}
+
+struct NetworkRow {
+    network: Network,
+    label: String<20>,
+    tag: String<8>,
+}
+
+fn fit<const N: usize>(text: &str, max_chars: usize) -> String<N> {
+    let mut out = String::new();
+    let count = text.chars().count();
+    let keep = if count > max_chars {
+        max_chars.saturating_sub(1)
+    } else {
+        count
+    };
+    for ch in text.chars().take(keep) {
+        if out.push(ch).is_err() {
+            return out;
+        }
+    }
+    if count > max_chars {
+        let _ = out.push('~');
+    }
+    out
+}
+
+fn label_chars(text_x: usize, tag: &str) -> usize {
+    let tag_w = tag.chars().count() * CHAR_W;
+    let gap = if tag.is_empty() { 0 } else { CHAR_W };
+    (ROW_W as usize - 3).saturating_sub(text_x + tag_w + gap) / CHAR_W
+}
+
+fn network_row(network: Network) -> NetworkRow {
+    let mut tag = String::new();
+    if network.secure {
+        let _ = tag.push('*');
+    }
+    let _ = write!(tag, "{}", network.rssi);
+    let label = fit(&network.ssid, label_chars(6, &tag));
+    NetworkRow {
+        network,
+        label,
+        tag,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Reboot,
     ResetSettings,
     FormatStorage,
     ListFiles,
+    WifiScan,
+    WifiConnect(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -284,6 +375,10 @@ pub struct UiApp {
     settings: ListState,
     files: ListState,
     file_rows: Vec<FileRow, MAX_FILES>,
+    wifi: ListState,
+    wifi_status: WifiStatus,
+    wifi_label: String<20>,
+    networks: Vec<NetworkRow, MAX_NETWORKS>,
     apps: [HomeEntry; HOME_LEN],
     dialog: Option<Dialog>,
     toast: Option<(String<20>, u64)>,
@@ -291,6 +386,8 @@ pub struct UiApp {
     boot_pct: u32,
     clock: String<10>,
     uptime_s: u32,
+    uptime: String<10>,
+    time_of_day: Option<u32>,
     info: SystemInfo,
 }
 
@@ -305,6 +402,10 @@ impl UiApp {
             settings: ListState::default(),
             files: ListState::default(),
             file_rows: Vec::new(),
+            wifi: ListState::default(),
+            wifi_status: WifiStatus::Idle,
+            wifi_label: fit(WifiStatus::Idle.text(), label_chars(STATUS_TEXT_X, "")),
+            networks: Vec::new(),
             apps: [
                 entry(
                     AppId::Wifi,
@@ -362,6 +463,8 @@ impl UiApp {
             dialog: None,
             clock: String::new(),
             uptime_s: 0,
+            uptime: String::new(),
+            time_of_day: None,
             info: SystemInfo::default(),
         }
     }
@@ -469,6 +572,10 @@ impl UiApp {
         }
     }
 
+    pub fn set_time_of_day(&mut self, seconds: Option<u32>) {
+        self.time_of_day = seconds;
+    }
+
     pub fn set_uptime(&mut self, seconds: u32) -> Dirty {
         self.uptime_s = seconds;
         let mut text: String<10> = String::new();
@@ -479,10 +586,23 @@ impl UiApp {
             (seconds / 60) % 60,
             seconds % 60
         );
-        if text == self.clock {
+        let clock = match self.time_of_day {
+            Some(t) => {
+                let mut hm: String<10> = String::new();
+                let _ = write!(hm, "{:02}:{:02}", t / 3600 % 24, t / 60 % 60);
+                hm
+            }
+            None => text.clone(),
+        };
+        if text == self.uptime && clock == self.clock {
             return Dirty::NONE;
         }
-        self.clock = text;
+        let status_changed = clock != self.clock;
+        self.uptime = text;
+        self.clock = clock;
+        if !status_changed && self.screen() != Screen::Diagnostics {
+            return Dirty::NONE;
+        }
         match self.screen() {
             Screen::Boot => Dirty::NONE,
             Screen::Diagnostics => {
@@ -530,6 +650,7 @@ impl UiApp {
             Screen::Home => self.handle_home(event.button),
             Screen::Settings => self.handle_settings(event.button),
             Screen::Files => self.handle_files(event.button),
+            Screen::Wifi => self.handle_wifi(event.button),
             Screen::Diagnostics | Screen::DisplayTest => self.handle_leaf(event.button).into(),
             Screen::Boot => UiOutput::default(),
         }
@@ -549,6 +670,7 @@ impl UiApp {
         match screen {
             Screen::Settings => self.settings = ListState::default(),
             Screen::Files => self.files = ListState::default(),
+            Screen::Wifi => self.wifi = ListState::default(),
             _ => {}
         }
         Dirty::FULL
@@ -594,6 +716,12 @@ impl UiApp {
                 return UiOutput {
                     dirty: self.push(Screen::Files),
                     command: Some(Command::ListFiles),
+                };
+            }
+            (Availability::Ready, AppId::Wifi) => {
+                return UiOutput {
+                    dirty: self.push(Screen::Wifi),
+                    command: Some(Command::WifiScan),
                 };
             }
             (Availability::Ready, AppId::Diagnostics) => self.push(Screen::Diagnostics),
@@ -654,6 +782,106 @@ impl UiApp {
 
     pub fn file_count(&self) -> usize {
         self.file_rows.len()
+    }
+
+    fn wifi_len(&self) -> usize {
+        WIFI_FIXED_ROWS + self.networks.len()
+    }
+
+    fn handle_wifi(&mut self, button: Button) -> UiOutput {
+        let len = self.wifi_len();
+        if let Some(d) = Self::list_nav(&mut self.wifi, len, COMPACT, button) {
+            return d.into();
+        }
+        match button {
+            Button::Back | Button::Left => self.pop().into(),
+            Button::Ok | Button::Right => match self.wifi.selected {
+                0 => match &self.wifi_status {
+                    WifiStatus::Connected { ssid, ip } => {
+                        let name: String<18> = fit(ssid, 18);
+                        let ip = ip.clone();
+                        self.info_dialog("Connected", format_args!("{name}\n{ip}"))
+                            .into()
+                    }
+                    _ => UiOutput::default(),
+                },
+                1 => UiOutput {
+                    dirty: Dirty::NONE,
+                    command: Some(Command::WifiScan),
+                },
+                i => UiOutput {
+                    dirty: Dirty::NONE,
+                    command: Some(Command::WifiConnect(i - WIFI_FIXED_ROWS)),
+                },
+            },
+            _ => UiOutput::default(),
+        }
+    }
+
+    pub fn wifi_status(&self) -> &WifiStatus {
+        &self.wifi_status
+    }
+
+    pub fn set_wifi_status(&mut self, status: WifiStatus) -> Dirty {
+        if status == self.wifi_status {
+            return Dirty::NONE;
+        }
+        self.wifi_label = fit(status.text(), label_chars(STATUS_TEXT_X, status.tag()));
+        self.wifi_status = status;
+        if self.screen() != Screen::Wifi {
+            Dirty::NONE
+        } else if self.dialog.is_some() {
+            Dirty::content()
+        } else {
+            Dirty::rows(1)
+        }
+    }
+
+    pub fn set_networks<I>(&mut self, networks: I) -> Dirty
+    where
+        I: IntoIterator<Item = Network>,
+    {
+        self.networks.clear();
+        for network in networks {
+            let pos = self
+                .networks
+                .iter()
+                .position(|r| r.network.rssi < network.rssi)
+                .unwrap_or(self.networks.len());
+            if pos >= MAX_NETWORKS {
+                continue;
+            }
+            if self.networks.is_full() {
+                self.networks.pop();
+            }
+            let _ = self.networks.insert(pos, network_row(network));
+        }
+        let len = self.wifi_len();
+        let visible = COMPACT.visible;
+        if self.wifi.selected >= len {
+            self.wifi = ListState::default();
+        }
+        self.wifi.scroll = self
+            .wifi
+            .scroll
+            .min(self.wifi.selected)
+            .min(len.saturating_sub(visible));
+        if self.wifi.selected >= self.wifi.scroll + visible {
+            self.wifi.scroll = self.wifi.selected + 1 - visible;
+        }
+        if self.screen() == Screen::Wifi {
+            Dirty::content()
+        } else {
+            Dirty::NONE
+        }
+    }
+
+    pub fn network_count(&self) -> usize {
+        self.networks.len()
+    }
+
+    pub fn network(&self, index: usize) -> Option<&Network> {
+        self.networks.get(index).map(|r| &r.network)
     }
 
     fn handle_settings(&mut self, button: Button) -> UiOutput {
@@ -813,6 +1041,41 @@ impl UiApp {
         }
     }
 
+    fn wifi_row(&self, index: usize) -> RowView<'_> {
+        match index {
+            0 => RowView {
+                icon: Some(&icons::WIFI),
+                label: &self.wifi_label,
+                subtitle: "",
+                tag: self.wifi_status.tag(),
+                enabled: true,
+            },
+            1 => RowView {
+                icon: None,
+                label: "Scan again",
+                subtitle: "",
+                tag: "",
+                enabled: true,
+            },
+            i => match self.networks.get(i - WIFI_FIXED_ROWS) {
+                Some(row) => RowView {
+                    icon: None,
+                    label: &row.label,
+                    subtitle: "",
+                    tag: &row.tag,
+                    enabled: true,
+                },
+                None => RowView {
+                    icon: None,
+                    label: "",
+                    subtitle: "",
+                    tag: "",
+                    enabled: false,
+                },
+            },
+        }
+    }
+
     fn list_view(&self) -> Option<(&ListState, usize, ListLayout)> {
         match self.screen() {
             Screen::Home => Some((&self.home, HOME_LEN, TALL)),
@@ -820,6 +1083,7 @@ impl UiApp {
             Screen::Files if !self.file_rows.is_empty() => {
                 Some((&self.files, self.file_rows.len(), COMPACT))
             }
+            Screen::Wifi => Some((&self.wifi, self.wifi_len(), COMPACT)),
             _ => None,
         }
     }
@@ -828,6 +1092,7 @@ impl UiApp {
         match self.screen() {
             Screen::Settings => self.settings_row(index),
             Screen::Files => self.file_row(index),
+            Screen::Wifi => self.wifi_row(index),
             _ => self.home_row(index),
         }
     }
@@ -917,6 +1182,7 @@ impl UiApp {
             Screen::Settings => &[MOVE, OPEN, BACK],
             Screen::Files if self.file_rows.is_empty() => &[BACK],
             Screen::Files => &[MOVE, OPEN, BACK],
+            Screen::Wifi => &[MOVE, OPEN, BACK],
             _ => &[BACK],
         }
     }
@@ -991,7 +1257,7 @@ impl UiApp {
         let _ = write!(boots, "{}", self.info.boot_count);
 
         let lines: [(&str, &str); 7] = [
-            ("Uptime", &self.clock),
+            ("Uptime", &self.uptime),
             ("Heap", &heap),
             ("PSRAM", &psram),
             ("CPU", &cpu),
@@ -1027,6 +1293,17 @@ mod tests {
         while app.selected_app() != id {
             app.handle(press(Button::Down));
         }
+    }
+
+    #[test]
+    fn wall_clock_replaces_uptime_in_status_bar() {
+        let mut app = booted();
+        assert_eq!(app.set_uptime(5), Dirty::status());
+        app.set_time_of_day(Some(14 * 3600 + 7 * 60 + 30));
+        assert_eq!(app.set_uptime(6), Dirty::status());
+        assert_eq!(app.clock.as_str(), "14:07");
+        assert_eq!(app.uptime.as_str(), "0:00:06");
+        assert!(app.set_uptime(7).is_empty());
     }
 
     #[test]
@@ -1282,6 +1559,132 @@ mod tests {
         assert!(
             app.set_availability(AppId::Nfc, Availability::Ready)
                 .is_empty()
+        );
+    }
+
+    fn net(ssid: &str, rssi: i8, secure: bool) -> Network {
+        let mut s = String::new();
+        let _ = s.push_str(ssid);
+        Network {
+            ssid: s,
+            rssi,
+            secure,
+        }
+    }
+
+    fn text<const N: usize>(t: &str) -> String<N> {
+        let mut s = String::new();
+        let _ = s.push_str(t);
+        s
+    }
+
+    fn open_wifi(app: &mut UiApp) -> UiOutput {
+        app.set_availability(AppId::Wifi, Availability::Ready);
+        select(app, AppId::Wifi);
+        app.handle(press(Button::Ok))
+    }
+
+    #[test]
+    fn opening_wifi_requests_scan() {
+        let mut app = booted();
+        let out = open_wifi(&mut app);
+        assert_eq!(app.screen(), Screen::Wifi);
+        assert_eq!(out.command, Some(Command::WifiScan));
+        assert_eq!(out.dirty, Dirty::FULL);
+        assert_eq!(app.handle(press(Button::Back)).dirty, Dirty::FULL);
+        assert_eq!(app.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn networks_sorted_and_capped() {
+        let mut app = booted();
+        app.set_networks([net("weak", -90, false), net("strong", -40, true)]);
+        assert_eq!(app.network_count(), 2);
+        assert_eq!(app.network(0).unwrap().ssid.as_str(), "strong");
+        assert_eq!(app.network(1).unwrap().ssid.as_str(), "weak");
+
+        let many = (0..MAX_NETWORKS as i8 + 8).map(|i| net("N", -100 + i, false));
+        app.set_networks(many);
+        assert_eq!(app.network_count(), MAX_NETWORKS);
+        assert_eq!(app.network(0).unwrap().rssi, -100 + MAX_NETWORKS as i8 + 7);
+        assert_eq!(app.network(MAX_NETWORKS - 1).unwrap().rssi, -92);
+        let rssis: Vec<i8, MAX_NETWORKS> = (0..MAX_NETWORKS)
+            .map(|i| app.network(i).unwrap().rssi)
+            .collect();
+        assert!(rssis.windows(2).all(|w| w[0] >= w[1]));
+    }
+
+    #[test]
+    fn long_ssid_is_truncated_to_fit() {
+        let mut app = booted();
+        app.set_networks([net("AVeryLongNetworkNameOverflows", -50, true)]);
+        let row = &app.networks[0];
+        assert_eq!(row.tag.as_str(), "*-50");
+        let width = 6 + row.label.chars().count() * CHAR_W + CHAR_W + row.tag.len() * CHAR_W;
+        assert!(width <= ROW_W as usize - 3);
+        assert!(row.label.ends_with('~'));
+    }
+
+    #[test]
+    fn selecting_network_requests_connect() {
+        let mut app = booted();
+        open_wifi(&mut app);
+        assert_eq!(
+            app.set_networks([net("b", -70, false), net("a", -30, true)]),
+            Dirty::content()
+        );
+        app.handle(press(Button::Down));
+        assert_eq!(
+            app.handle(press(Button::Ok)).command,
+            Some(Command::WifiScan)
+        );
+        app.handle(press(Button::Down));
+        assert_eq!(
+            app.handle(press(Button::Ok)).command,
+            Some(Command::WifiConnect(0))
+        );
+        app.handle(press(Button::Down));
+        assert_eq!(
+            app.handle(press(Button::Ok)).command,
+            Some(Command::WifiConnect(1))
+        );
+        assert_eq!(app.network(1).unwrap().ssid.as_str(), "b");
+    }
+
+    #[test]
+    fn wifi_status_redraws_only_on_wifi_screen() {
+        let mut app = booted();
+        assert!(app.set_wifi_status(WifiStatus::Scanning).is_empty());
+        assert_eq!(app.wifi_status(), &WifiStatus::Scanning);
+        assert!(app.set_networks([net("a", -30, true)]).is_empty());
+        open_wifi(&mut app);
+        assert!(app.set_wifi_status(WifiStatus::Scanning).is_empty());
+        assert_eq!(app.set_wifi_status(WifiStatus::Idle), Dirty::rows(1));
+        app.handle(press(Button::Down));
+        app.handle(press(Button::Down));
+        assert_eq!(
+            app.set_wifi_status(WifiStatus::Connecting(text("a"))),
+            Dirty::rows(1)
+        );
+    }
+
+    #[test]
+    fn connected_status_row_shows_details() {
+        let mut app = booted();
+        open_wifi(&mut app);
+        assert_eq!(app.handle(press(Button::Ok)), UiOutput::default());
+        app.set_wifi_status(WifiStatus::Connected {
+            ssid: text("HomeNet"),
+            ip: text("192.168.1.20"),
+        });
+        assert_eq!(app.handle(press(Button::Ok)).dirty, Dirty::dialog());
+        assert_eq!(
+            app.dialog.as_ref().unwrap().message.as_str(),
+            "HomeNet\n192.168.1.20"
+        );
+        assert_eq!(
+            app.set_wifi_status(WifiStatus::Failed(text("HomeNet"))),
+            Dirty::content()
         );
     }
 }

@@ -1,4 +1,5 @@
 fn main() {
+    wifi_credentials();
     linker_be_nice();
     check_xtensa_linker_available();
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
@@ -129,4 +130,20 @@ fn linker_be_nice() {
         "cargo:rustc-link-arg=-Wl,--error-handling-script={}",
         std::env::current_exe().unwrap().display()
     );
+}
+
+fn wifi_credentials() {
+    println!("cargo:rerun-if-changed=wifi.local");
+    let Ok(text) = std::fs::read_to_string("wifi.local") else {
+        return;
+    };
+    for line in text.lines() {
+        if let Some((key, value)) = line.split_once('=') {
+            match key.trim() {
+                "SSID" => println!("cargo:rustc-env=WIFI_SSID={}", value.trim()),
+                "PASSWORD" => println!("cargo:rustc-env=WIFI_PASSWORD={}", value.trim()),
+                _ => {}
+            }
+        }
+    }
 }

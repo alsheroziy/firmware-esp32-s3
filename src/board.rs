@@ -1,6 +1,6 @@
 use esp_hal::peripherals::{
     FLASH, GPIO4, GPIO5, GPIO8, GPIO9, GPIO10, GPIO11, GPIO12, GPIO13, GPIO15, GPIO16, GPIO17,
-    GPIO18, GPIO44, I2C0, PSRAM, Peripherals, SPI2, TIMG0, TIMG1, UART1,
+    GPIO18, GPIO44, I2C0, PSRAM, Peripherals, SPI2, TIMG0, TIMG1, UART1, WIFI,
 };
 
 pub struct DisplayPins {
@@ -40,6 +40,7 @@ pub struct Board {
     pub psram: PSRAM<'static>,
     pub timg0: TIMG0<'static>,
     pub timg1: TIMG1<'static>,
+    pub wifi: WIFI<'static>,
 }
 
 impl Board {
@@ -73,6 +74,7 @@ impl Board {
             psram: p.PSRAM,
             timg0: p.TIMG0,
             timg1: p.TIMG1,
+            wifi: p.WIFI,
         }
     }
 }

@@ -7,7 +7,9 @@ use embedded_graphics::prelude::*;
 use firmware_core::input::{Button, ButtonAction, ButtonEvent};
 use firmware_ui::app::BOOT_MS;
 use firmware_ui::theme::{HEIGHT, WIDTH};
-use firmware_ui::{AppId, Availability, Dirty, FileEntry, Screen, SystemInfo, UiApp};
+use firmware_ui::{
+    AppId, Availability, Command, Dirty, FileEntry, Network, Screen, SystemInfo, UiApp, WifiStatus,
+};
 
 const SENTINEL: Rgb565 = Rgb565::new(1, 62, 29);
 
@@ -128,6 +130,39 @@ fn files() -> Vec<FileEntry> {
     .collect()
 }
 
+fn text<const N: usize>(t: &str) -> heapless::String<N> {
+    let mut s = heapless::String::new();
+    s.push_str(t).unwrap();
+    s
+}
+
+fn networks() -> Vec<Network> {
+    [
+        ("Cafe_Guest", -71, false),
+        ("HomeNet", -42, true),
+        ("A_Really_Long_Office_Network", -58, true),
+        ("IoT", -88, true),
+        ("Neighbor5G", -80, true),
+        ("FreeWiFi", -95, false),
+        ("Lab", -63, true),
+    ]
+    .iter()
+    .map(|(ssid, rssi, secure)| Network {
+        ssid: text(ssid),
+        rssi: *rssi,
+        secure: *secure,
+    })
+    .collect()
+}
+
+fn open_wifi(app: &mut UiApp) {
+    app.set_availability(AppId::Wifi, Availability::Ready);
+    select(app, AppId::Wifi);
+    let out = app.handle(press(Button::Ok));
+    assert_eq!(out.command, Some(Command::WifiScan));
+    assert_eq!(app.screen(), Screen::Wifi);
+}
+
 fn assert_covered(frame: &Frame, what: &str) {
     let missing = frame.px.iter().filter(|c| **c == SENTINEL).count();
     assert_eq!(missing, 0, "{what}: {missing} pixels never drawn");
@@ -162,6 +197,83 @@ fn every_screen_fully_covers_the_display() {
     assert_covered(&full(&app2), "files empty");
     app2.set_files(files());
     assert_covered(&full(&app2), "files");
+
+    app2.handle(press(Button::Back));
+    open_wifi(&mut app2);
+    assert_covered(&full(&app2), "wifi empty");
+    app2.set_wifi_status(WifiStatus::Scanning);
+    app2.set_networks(networks());
+    assert_covered(&full(&app2), "wifi list");
+    for _ in 0..8 {
+        app2.handle(press(Button::Down));
+    }
+    assert_covered(&full(&app2), "wifi scrolled");
+    app2.set_wifi_status(WifiStatus::Connected {
+        ssid: text("A_Really_Long_Office_Network"),
+        ip: text("192.168.100.200"),
+    });
+    for _ in 0..8 {
+        app2.handle(press(Button::Up));
+    }
+    app2.handle(press(Button::Ok));
+    assert!(app2.has_dialog());
+    assert_covered(&full(&app2), "wifi connected dialog");
+}
+
+#[test]
+fn wifi_partial_redraw_matches_full_redraw() {
+    let buttons = [
+        Button::Up,
+        Button::Down,
+        Button::Down,
+        Button::Ok,
+        Button::Back,
+    ];
+    let statuses = [
+        WifiStatus::Idle,
+        WifiStatus::Scanning,
+        WifiStatus::Connecting(text("HomeNet")),
+        WifiStatus::Connected {
+            ssid: text("HomeNet"),
+            ip: text("10.0.0.7"),
+        },
+        WifiStatus::Failed(text("A_Really_Long_Office_Network")),
+    ];
+    let all = networks();
+    let mut app = booted();
+    let mut screen = full(&app);
+    let mut rng = Lcg(0xF1F1);
+    for step in 0..600u32 {
+        let mut dirty = Dirty::NONE;
+        if app.screen() == Screen::Home {
+            app.set_availability(AppId::Wifi, Availability::Ready);
+            select(&mut app, AppId::Wifi);
+            dirty.merge(Dirty::FULL);
+            dirty.merge(app.handle(press(Button::Ok)).dirty);
+        }
+        match rng.next() % 8 {
+            0 => {
+                let s = statuses[(rng.next() % statuses.len() as u64) as usize].clone();
+                dirty.merge(app.set_wifi_status(s));
+            }
+            1 => {
+                let n = (rng.next() % (all.len() as u64 + 1)) as usize;
+                dirty.merge(app.set_networks(all.iter().take(n).cloned()));
+            }
+            2 => dirty.merge(app.set_uptime(step)),
+            _ => {
+                let b = buttons[(rng.next() % buttons.len() as u64) as usize];
+                dirty.merge(app.handle(press(b)).dirty);
+            }
+        }
+        app.render(&mut screen, dirty).unwrap();
+        assert!(
+            screen == full(&app),
+            "step {step}: wifi partial redraw diverged on {:?} (dialog: {})",
+            app.screen(),
+            app.has_dialog()
+        );
+    }
 }
 
 struct Lcg(u64);
@@ -277,4 +389,26 @@ fn snapshots() {
     full(&app).save("12_files");
     app.handle(press(Button::Ok));
     full(&app).save("13_file_info");
+    app.handle(press(Button::Ok));
+    app.handle(press(Button::Back));
+
+    open_wifi(&mut app);
+    app.set_wifi_status(WifiStatus::Scanning);
+    full(&app).save("14_wifi_scanning");
+    app.set_wifi_status(WifiStatus::Idle);
+    app.set_networks(networks());
+    app.handle(press(Button::Down));
+    app.handle(press(Button::Down));
+    app.handle(press(Button::Down));
+    full(&app).save("15_wifi_list");
+    app.set_wifi_status(WifiStatus::Connected {
+        ssid: text("HomeNet"),
+        ip: text("192.168.1.20"),
+    });
+    app.handle(press(Button::Up));
+    app.handle(press(Button::Up));
+    app.handle(press(Button::Up));
+    full(&app).save("16_wifi_connected");
+    app.handle(press(Button::Ok));
+    full(&app).save("17_wifi_info");
 }

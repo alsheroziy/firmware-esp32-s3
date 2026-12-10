@@ -6,6 +6,7 @@ use log::{error, info, warn};
 use crate::drivers::console::ConsoleCommand;
 use crate::services::files::BOOT_LOG;
 use crate::services::storage;
+use crate::services::wifi::{self, WifiCommand};
 use crate::ui::persist::Persist;
 
 pub enum Outcome {
@@ -45,6 +46,22 @@ pub async fn run_command(command: Command, app: &mut UiApp, persist: &mut Persis
             Outcome::Continue(dirty)
         }
         Command::ListFiles => Outcome::Continue(refresh_files(app, persist)),
+        Command::WifiScan => {
+            send_wifi(WifiCommand::Scan);
+            Outcome::Continue(Dirty::NONE)
+        }
+        Command::WifiConnect(index) => {
+            if let Some(network) = app.network(index) {
+                send_wifi(WifiCommand::Connect(network.ssid.clone()));
+            }
+            Outcome::Continue(Dirty::NONE)
+        }
+    }
+}
+
+fn send_wifi(command: WifiCommand) {
+    if wifi::COMMANDS.try_send(command).is_err() {
+        warn!("wifi: command queue full");
     }
 }
 
