@@ -6,3 +6,4 @@ version      = "0.1.0"
 
 [dependencies]
 embedded-storage = "0.3.2"
+embedded-sdmmc = { version = "0.10.0", default-features = false }

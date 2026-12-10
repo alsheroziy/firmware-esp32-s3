@@ -166,81 +166,7 @@ impl<F: NorFlash> SettingsStore<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use embedded_storage::nor_flash::{ErrorType, NorFlashError, NorFlashErrorKind, ReadNorFlash};
-
-    const SECTOR: usize = 4096;
-
-    #[derive(Debug)]
-    struct MockError;
-
-    impl NorFlashError for MockError {
-        fn kind(&self) -> NorFlashErrorKind {
-            NorFlashErrorKind::Other
-        }
-    }
-
-    struct MockFlash {
-        mem: Vec<u8>,
-        fail_write_after: Option<usize>,
-        writes: usize,
-        corrupt_writes: bool,
-    }
-
-    impl MockFlash {
-        fn new() -> Self {
-            Self {
-                mem: vec![0xFF; SECTOR * 2],
-                fail_write_after: None,
-                writes: 0,
-                corrupt_writes: false,
-            }
-        }
-    }
-
-    impl ErrorType for MockFlash {
-        type Error = MockError;
-    }
-
-    impl ReadNorFlash for MockFlash {
-        const READ_SIZE: usize = 4;
-        fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), MockError> {
-            let o = offset as usize;
-            bytes.copy_from_slice(self.mem.get(o..o + bytes.len()).ok_or(MockError)?);
-            Ok(())
-        }
-        fn capacity(&self) -> usize {
-            self.mem.len()
-        }
-    }
-
-    impl NorFlash for MockFlash {
-        const WRITE_SIZE: usize = 4;
-        const ERASE_SIZE: usize = SECTOR;
-        fn erase(&mut self, from: u32, to: u32) -> Result<(), MockError> {
-            assert_eq!(from as usize % SECTOR, 0);
-            assert_eq!(to as usize % SECTOR, 0);
-            self.mem[from as usize..to as usize].fill(0xFF);
-            Ok(())
-        }
-        fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), MockError> {
-            assert_eq!(offset as usize % 4, 0);
-            assert_eq!(bytes.len() % 4, 0);
-            if let Some(limit) = self.fail_write_after
-                && self.writes >= limit
-            {
-                return Err(MockError);
-            }
-            self.writes += 1;
-            let o = offset as usize;
-            for (i, b) in bytes.iter().enumerate() {
-                self.mem[o + i] &= *b;
-            }
-            if self.corrupt_writes {
-                self.mem[o + 13] ^= 0x01;
-            }
-            Ok(())
-        }
-    }
+    use crate::testutil::{MockFlash, SECTOR};
 
     fn sample(boot_count: u32) -> Settings {
         Settings {
@@ -282,13 +208,13 @@ mod tests {
 
     #[test]
     fn fresh_flash_loads_defaults() {
-        let mut store = SettingsStore::new(MockFlash::new(), 0);
+        let mut store = SettingsStore::new(MockFlash::with_size(SECTOR * 2), 0);
         assert_eq!(store.load(), (Settings::default(), LoadSource::Defaults));
     }
 
     #[test]
     fn saves_alternate_slots_and_survive_reload() {
-        let mut store = SettingsStore::new(MockFlash::new(), 0);
+        let mut store = SettingsStore::new(MockFlash::with_size(SECTOR * 2), 0);
         store.load();
         assert_eq!(store.save(&sample(1)), Ok(0));
         assert_eq!(store.save(&sample(2)), Ok(1));
@@ -302,7 +228,7 @@ mod tests {
 
     #[test]
     fn failed_write_keeps_previous_value() {
-        let mut store = SettingsStore::new(MockFlash::new(), 0);
+        let mut store = SettingsStore::new(MockFlash::with_size(SECTOR * 2), 0);
         store.load();
         store.save(&sample(10)).unwrap();
         let mut flash = store.into_inner();
@@ -318,7 +244,7 @@ mod tests {
 
     #[test]
     fn corrupted_write_is_detected_and_old_value_kept() {
-        let mut store = SettingsStore::new(MockFlash::new(), 0);
+        let mut store = SettingsStore::new(MockFlash::with_size(SECTOR * 2), 0);
         store.load();
         store.save(&sample(20)).unwrap();
         let mut flash = store.into_inner();
@@ -334,8 +260,7 @@ mod tests {
 
     #[test]
     fn respects_base_offset() {
-        let mut flash = MockFlash::new();
-        flash.mem = vec![0xFF; SECTOR * 4];
+        let flash = MockFlash::with_size(SECTOR * 4);
         let mut store = SettingsStore::new(flash, (SECTOR * 2) as u32);
         store.load();
         store.save(&sample(1)).unwrap();

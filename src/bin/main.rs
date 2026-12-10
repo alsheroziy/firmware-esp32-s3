@@ -21,6 +21,7 @@ use rust_firmware::board::Board;
 use rust_firmware::drivers::buttons::{self, Buttons};
 use rust_firmware::drivers::{console, display};
 use rust_firmware::runtime;
+use rust_firmware::services::files::{self, Files};
 use rust_firmware::services::storage;
 use rust_firmware::ui::{self, Persist, StaticInfo};
 
@@ -82,7 +83,8 @@ async fn main(spawner: Spawner) -> ! {
         esp_alloc::psram_allocator!(&psram);
     }
 
-    let (store, mut settings) = storage::open(board.flash);
+    let regions = storage::split(board.flash);
+    let (store, mut settings) = storage::open(regions.settings);
     settings.boot_count = settings.boot_count.wrapping_add(1);
     info!("Boot count: {}", settings.boot_count);
     let mut store = Some(store);
@@ -90,6 +92,20 @@ async fn main(spawner: Spawner) -> ! {
         && !storage::save(s, &settings)
     {
         store = None;
+    }
+
+    let files = Files::mount(regions.fs);
+    let mut line: String<96> = String::new();
+    let _ = writeln!(
+        line,
+        "boot {} reset {} psram {}KB",
+        settings.boot_count,
+        reset,
+        psram_size / 1024
+    );
+    match files.append(files::BOOT_LOG, line.as_bytes(), files::BOOT_LOG_LIMIT) {
+        Ok(len) => info!("files: {} is {} bytes", files::BOOT_LOG, len),
+        Err(e) => warn!("files: boot log not written: {e:?}"),
     }
 
     let timg0 = TimerGroup::new(board.timg0);
@@ -112,7 +128,7 @@ async fn main(spawner: Spawner) -> ! {
 
     if let Some(rx) = console::init(board.console) {
         spawn(&spawner, "console", console::console_task(rx));
-        info!("Console keys: w/s/a/d move, e ok, q back, Q long back");
+        info!("Console keys: w/s/a/d move, e ok, q back, Q long back, l export log, f list files");
     }
 
     let tft = match display::init(board.display) {
@@ -137,7 +153,11 @@ async fn main(spawner: Spawner) -> ! {
             cpu_mhz: 240,
             reset,
         },
-        Persist { store, settings },
+        Persist {
+            store,
+            settings,
+            files,
+        },
     )
     .await
 }

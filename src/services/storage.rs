@@ -29,19 +29,30 @@ impl NorFlashError for FlashError {
     }
 }
 
+pub const FS_BASE: u32 = 0x40_0000;
+pub const FS_SIZE: u32 = 0xC0_0000;
+
 pub struct RomFlash {
-    _flash: FLASH<'static>,
     window: Range<u32>,
 }
 
-impl RomFlash {
-    pub fn new(flash: FLASH<'static>, window: Range<u32>) -> Self {
-        Self {
-            _flash: flash,
-            window,
-        }
-    }
+pub struct FlashRegions {
+    pub settings: RomFlash,
+    pub fs: RomFlash,
+}
 
+pub fn split(_flash: FLASH<'static>) -> FlashRegions {
+    FlashRegions {
+        settings: RomFlash {
+            window: SETTINGS_BASE..SETTINGS_BASE + SETTINGS_SECTORS * SECTOR,
+        },
+        fs: RomFlash {
+            window: FS_BASE..FS_BASE + FS_SIZE,
+        },
+    }
+}
+
+impl RomFlash {
     fn check(&self, offset: u32, len: usize, align: u32) -> Result<(), FlashError> {
         let end = offset
             .checked_add(len as u32)
@@ -112,9 +123,8 @@ impl NorFlash for RomFlash {
 
 pub type Store = SettingsStore<RomFlash>;
 
-pub fn open(flash: FLASH<'static>) -> (Store, Settings) {
-    let window = SETTINGS_BASE..SETTINGS_BASE + SETTINGS_SECTORS * SECTOR;
-    let mut store = SettingsStore::new(RomFlash::new(flash, window), SETTINGS_BASE);
+pub fn open(flash: RomFlash) -> (Store, Settings) {
+    let mut store = SettingsStore::new(flash, SETTINGS_BASE);
     let (settings, source) = store.load();
     match source {
         LoadSource::Slot(slot) => info!("settings: loaded slot {slot}"),

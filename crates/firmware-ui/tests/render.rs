@@ -7,7 +7,7 @@ use embedded_graphics::prelude::*;
 use firmware_core::input::{Button, ButtonAction, ButtonEvent};
 use firmware_ui::app::BOOT_MS;
 use firmware_ui::theme::{HEIGHT, WIDTH};
-use firmware_ui::{AppId, Dirty, Screen, SystemInfo, UiApp};
+use firmware_ui::{AppId, Availability, Dirty, FileEntry, Screen, SystemInfo, UiApp};
 
 const SENTINEL: Rgb565 = Rgb565::new(1, 62, 29);
 
@@ -113,6 +113,21 @@ fn select(app: &mut UiApp, id: AppId) {
     }
 }
 
+fn files() -> Vec<FileEntry> {
+    [
+        ("LOG.TXT", 2048),
+        ("BOOT.LOG", 300),
+        ("DATA.BIN", 5 * 1024 * 1024),
+    ]
+    .iter()
+    .map(|(n, size)| {
+        let mut name = heapless::String::new();
+        let _ = name.push_str(n);
+        FileEntry { name, size: *size }
+    })
+    .collect()
+}
+
 fn assert_covered(frame: &Frame, what: &str) {
     let missing = frame.px.iter().filter(|c| **c == SENTINEL).count();
     assert_eq!(missing, 0, "{what}: {missing} pixels never drawn");
@@ -139,6 +154,14 @@ fn every_screen_fully_covers_the_display() {
     app.tick(BOOT_MS);
     select(&mut app, AppId::Radio);
     assert_covered(&full(&app), "home scrolled");
+
+    app2.handle(press(Button::Back));
+    app2.set_availability(AppId::Files, Availability::Ready);
+    select(&mut app2, AppId::Files);
+    app2.handle(press(Button::Ok));
+    assert_covered(&full(&app2), "files empty");
+    app2.set_files(files());
+    assert_covered(&full(&app2), "files");
 }
 
 struct Lcg(u64);
@@ -239,7 +262,19 @@ fn snapshots() {
     full(&app).save("10_dialog_reset");
     app.handle(press(Button::Back));
     app.handle(press(Button::Down));
+    app.handle(press(Button::Down));
     app.handle(press(Button::Ok));
     app.handle(press(Button::Right));
     full(&app).save("08_dialog_reboot");
+    app.handle(press(Button::Back));
+    app.handle(press(Button::Back));
+
+    app.set_availability(AppId::Files, Availability::Ready);
+    select(&mut app, AppId::Files);
+    app.handle(press(Button::Ok));
+    full(&app).save("11_files_empty");
+    app.set_files(files());
+    full(&app).save("12_files");
+    app.handle(press(Button::Ok));
+    full(&app).save("13_file_info");
 }

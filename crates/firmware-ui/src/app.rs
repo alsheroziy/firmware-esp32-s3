@@ -79,6 +79,7 @@ pub enum Screen {
     Diagnostics,
     Settings,
     DisplayTest,
+    Files,
 }
 
 impl Screen {
@@ -89,16 +90,50 @@ impl Screen {
             Screen::Diagnostics => "Diagnostics",
             Screen::Settings => "Settings",
             Screen::DisplayTest => "Display test",
+            Screen::Files => "Files",
         }
     }
 }
 
-const SETTINGS_ITEMS: [&str; 4] = ["About", "Display test", "Reset settings", "Reboot"];
+const SETTINGS_ITEMS: [&str; 5] = [
+    "About",
+    "Display test",
+    "Reset settings",
+    "Format storage",
+    "Reboot",
+];
+
+pub const MAX_FILES: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEntry {
+    pub name: String<12>,
+    pub size: u32,
+}
+
+struct FileRow {
+    entry: FileEntry,
+    tag: String<8>,
+}
+
+fn size_text(size: u32) -> String<8> {
+    let mut out = String::new();
+    let _ = if size < 1024 {
+        write!(out, "{size}B")
+    } else if size < 1024 * 1024 {
+        write!(out, "{}K", size.div_ceil(1024))
+    } else {
+        write!(out, "{}M", size / (1024 * 1024))
+    };
+    out
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Reboot,
     ResetSettings,
+    FormatStorage,
+    ListFiles,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -207,12 +242,15 @@ struct Dialog {
 const OK_BUTTONS: &[&str] = &["OK"];
 const REBOOT_BUTTONS: &[&str] = &["Cancel", "Reboot"];
 const RESET_BUTTONS: &[&str] = &["Cancel", "Reset"];
+const FORMAT_BUTTONS: &[&str] = &["Cancel", "Format"];
 
 pub struct UiApp {
     version: &'static str,
     stack: Vec<Screen, STACK_DEPTH>,
     home: ListState,
     settings: ListState,
+    files: ListState,
+    file_rows: Vec<FileRow, MAX_FILES>,
     apps: [HomeEntry; HOME_LEN],
     dialog: Option<Dialog>,
     clock: String<10>,
@@ -229,6 +267,8 @@ impl UiApp {
             stack,
             home: ListState::default(),
             settings: ListState::default(),
+            files: ListState::default(),
+            file_rows: Vec::new(),
             apps: [
                 entry(AppId::Wifi, "Wi-Fi", &icons::WIFI, Availability::Planned(4)),
                 entry(AppId::Ble, "BLE", &icons::BLE, Availability::Planned(4)),
@@ -369,8 +409,9 @@ impl UiApp {
             return self.handle_dialog(event.button);
         }
         match self.screen() {
-            Screen::Home => self.handle_home(event.button).into(),
+            Screen::Home => self.handle_home(event.button),
             Screen::Settings => self.handle_settings(event.button),
+            Screen::Files => self.handle_files(event.button),
             Screen::Diagnostics | Screen::DisplayTest => self.handle_leaf(event.button).into(),
             Screen::Boot => UiOutput::default(),
         }
@@ -387,8 +428,10 @@ impl UiApp {
         if self.stack.push(screen).is_err() {
             return Dirty::NONE;
         }
-        if screen == Screen::Settings {
-            self.settings = ListState::default();
+        match screen {
+            Screen::Settings => self.settings = ListState::default(),
+            Screen::Files => self.files = ListState::default(),
+            _ => {}
         }
         Dirty::FULL
     }
@@ -414,16 +457,22 @@ impl UiApp {
         })
     }
 
-    fn handle_home(&mut self, button: Button) -> Dirty {
+    fn handle_home(&mut self, button: Button) -> UiOutput {
         if let Some(d) = Self::list_nav(&mut self.home, HOME_LEN, button) {
-            return d;
+            return d.into();
         }
         if !matches!(button, Button::Ok | Button::Right) {
-            return Dirty::NONE;
+            return UiOutput::default();
         }
         let entry = &self.apps[self.home.selected];
         let label = entry.label;
-        match (entry.availability, entry.id) {
+        let dirty = match (entry.availability, entry.id) {
+            (Availability::Ready, AppId::Files) => {
+                return UiOutput {
+                    dirty: self.push(Screen::Files),
+                    command: Some(Command::ListFiles),
+                };
+            }
             (Availability::Ready, AppId::Diagnostics) => self.push(Screen::Diagnostics),
             (Availability::Ready, AppId::Settings) => self.push(Screen::Settings),
             (Availability::Ready, _) => {
@@ -438,7 +487,50 @@ impl UiApp {
             (Availability::Disabled, _) => {
                 self.info_dialog(label, format_args!("Disabled in\nthis version"))
             }
+        };
+        dirty.into()
+    }
+
+    fn handle_files(&mut self, button: Button) -> UiOutput {
+        if let Some(d) = Self::list_nav(&mut self.files, self.file_rows.len(), button) {
+            return d.into();
         }
+        match button {
+            Button::Back | Button::Left => self.pop().into(),
+            Button::Ok | Button::Right => {
+                let Some(row) = self.file_rows.get(self.files.selected) else {
+                    return UiOutput::default();
+                };
+                let name = row.entry.name.clone();
+                let size = row.entry.size;
+                self.info_dialog("File", format_args!("{name}\n{size} bytes"))
+                    .into()
+            }
+            _ => UiOutput::default(),
+        }
+    }
+
+    pub fn set_files<I>(&mut self, entries: I) -> Dirty
+    where
+        I: IntoIterator<Item = FileEntry>,
+    {
+        self.file_rows.clear();
+        for entry in entries {
+            let tag = size_text(entry.size);
+            if self.file_rows.push(FileRow { entry, tag }).is_err() {
+                break;
+            }
+        }
+        self.files = ListState::default();
+        if self.screen() == Screen::Files {
+            Dirty::content()
+        } else {
+            Dirty::NONE
+        }
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.file_rows.len()
     }
 
     fn handle_settings(&mut self, button: Button) -> UiOutput {
@@ -463,6 +555,14 @@ impl UiApp {
                         "Reset?",
                         "Erase saved\nsettings?",
                         RESET_BUTTONS,
+                    )
+                    .into(),
+                3 => self
+                    .confirm_dialog(
+                        Command::FormatStorage,
+                        "Format?",
+                        "Delete all\nfiles?",
+                        FORMAT_BUTTONS,
                     )
                     .into(),
                 _ => self
@@ -569,10 +669,30 @@ impl UiApp {
         }
     }
 
+    fn file_row(&self, index: usize) -> RowView<'_> {
+        match self.file_rows.get(index) {
+            Some(row) => RowView {
+                icon: None,
+                label: &row.entry.name,
+                tag: &row.tag,
+                enabled: true,
+            },
+            None => RowView {
+                icon: None,
+                label: "",
+                tag: "",
+                enabled: false,
+            },
+        }
+    }
+
     fn list_view(&self) -> Option<(&ListState, usize)> {
         match self.screen() {
             Screen::Home => Some((&self.home, HOME_LEN)),
             Screen::Settings => Some((&self.settings, SETTINGS_ITEMS.len())),
+            Screen::Files if !self.file_rows.is_empty() => {
+                Some((&self.files, self.file_rows.len()))
+            }
             _ => None,
         }
     }
@@ -580,6 +700,7 @@ impl UiApp {
     fn row_view(&self, index: usize) -> RowView<'_> {
         match self.screen() {
             Screen::Settings => self.settings_row(index),
+            Screen::Files => self.file_row(index),
             _ => self.home_row(index),
         }
     }
@@ -646,6 +767,10 @@ impl UiApp {
 
         match self.screen() {
             Screen::Diagnostics => self.render_diagnostics(d),
+            Screen::Files => {
+                widgets::info_line(d, 0, "No files", "")?;
+                widgets::info_filler(d, 1)
+            }
             _ => widgets::clear_content(d),
         }
     }
@@ -804,11 +929,95 @@ mod tests {
         }
     }
 
+    fn file(name: &str, size: u32) -> FileEntry {
+        let mut n = String::new();
+        let _ = n.push_str(name);
+        FileEntry { name: n, size }
+    }
+
+    #[test]
+    fn opening_files_requests_listing() {
+        let mut app = booted();
+        app.set_availability(AppId::Files, Availability::Ready);
+        select(&mut app, AppId::Files);
+        let out = app.handle(press(Button::Ok));
+        assert_eq!(app.screen(), Screen::Files);
+        assert_eq!(out.command, Some(Command::ListFiles));
+        assert_eq!(out.dirty, Dirty::FULL);
+    }
+
+    #[test]
+    fn file_list_navigation_and_details() {
+        let mut app = booted();
+        app.set_availability(AppId::Files, Availability::Ready);
+        select(&mut app, AppId::Files);
+        app.handle(press(Button::Ok));
+        let dirty = app.set_files([file("LOG.TXT", 1500), file("A.BIN", 10)]);
+        assert_eq!(dirty, Dirty::content());
+        assert_eq!(app.file_count(), 2);
+        assert_eq!(app.handle(press(Button::Down)).dirty, Dirty::rows(0b11));
+        app.handle(press(Button::Ok));
+        assert!(app.has_dialog());
+        app.handle(press(Button::Ok));
+        assert!(!app.has_dialog());
+        app.handle(press(Button::Back));
+        assert_eq!(app.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn empty_file_list_is_safe() {
+        let mut app = booted();
+        app.set_availability(AppId::Files, Availability::Ready);
+        select(&mut app, AppId::Files);
+        app.handle(press(Button::Ok));
+        app.set_files([]);
+        assert_eq!(app.handle(press(Button::Down)).dirty, Dirty::NONE);
+        assert_eq!(app.handle(press(Button::Ok)), UiOutput::default());
+        assert!(!app.has_dialog());
+    }
+
+    #[test]
+    fn file_list_is_capped() {
+        let mut app = booted();
+        let many = (0..MAX_FILES + 10).map(|i| file("F.TXT", i as u32));
+        app.set_files(many);
+        assert_eq!(app.file_count(), MAX_FILES);
+    }
+
+    #[test]
+    fn size_text_units() {
+        assert_eq!(size_text(0).as_str(), "0B");
+        assert_eq!(size_text(1023).as_str(), "1023B");
+        assert_eq!(size_text(1024).as_str(), "1K");
+        assert_eq!(size_text(1500).as_str(), "2K");
+        assert_eq!(size_text(5 * 1024 * 1024).as_str(), "5M");
+    }
+
+    #[test]
+    fn format_requires_confirmation() {
+        let mut app = booted();
+        select(&mut app, AppId::Settings);
+        app.handle(press(Button::Ok));
+        for _ in 0..3 {
+            app.handle(press(Button::Down));
+        }
+        app.handle(press(Button::Ok));
+        assert!(app.has_dialog());
+        assert_eq!(app.handle(press(Button::Ok)).command, None);
+        app.handle(press(Button::Ok));
+        app.handle(press(Button::Right));
+        assert_eq!(
+            app.handle(press(Button::Ok)).command,
+            Some(Command::FormatStorage)
+        );
+    }
+
     #[test]
     fn reboot_requires_explicit_confirmation() {
         let mut app = booted();
         select(&mut app, AppId::Settings);
         app.handle(press(Button::Ok));
+        app.handle(press(Button::Down));
         app.handle(press(Button::Down));
         app.handle(press(Button::Down));
         app.handle(press(Button::Down));

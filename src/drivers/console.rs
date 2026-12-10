@@ -1,3 +1,5 @@
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
 use esp_hal::Async;
 use esp_hal::uart::{Config, UartRx};
 use firmware_core::input::{Button, ButtonAction, ButtonEvent};
@@ -5,6 +7,22 @@ use log::warn;
 
 use crate::board::ConsolePins;
 use crate::drivers::buttons::EVENTS;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleCommand {
+    ExportLog,
+    ListFiles,
+}
+
+pub static COMMANDS: Channel<CriticalSectionRawMutex, ConsoleCommand, 4> = Channel::new();
+
+pub const fn key_to_command(key: u8) -> Option<ConsoleCommand> {
+    match key {
+        b'l' => Some(ConsoleCommand::ExportLog),
+        b'f' => Some(ConsoleCommand::ListFiles),
+        _ => None,
+    }
+}
 
 pub fn init(pins: ConsolePins) -> Option<UartRx<'static, Async>> {
     match UartRx::new(pins.uart, Config::default()) {
@@ -42,6 +60,11 @@ pub async fn console_task(mut rx: UartRx<'static, Async>) -> ! {
         match rx.read_async(&mut buf).await {
             Ok(n) => {
                 for &key in &buf[..n] {
+                    if let Some(command) = key_to_command(key)
+                        && COMMANDS.try_send(command).is_err()
+                    {
+                        warn!("console: command queue full");
+                    }
                     if let Some((button, long)) = key_to_button(key) {
                         emit(button, ButtonAction::Pressed);
                         if long {

@@ -1,0 +1,76 @@
+mod commands;
+mod draw;
+mod info;
+mod persist;
+
+use embassy_time::{Duration, Instant, with_timeout};
+use firmware_ui::{Dirty, Screen, UiApp};
+use log::info;
+
+use crate::drivers::buttons::EVENTS;
+use crate::drivers::console::COMMANDS;
+use crate::drivers::display::Tft;
+
+pub use info::StaticInfo;
+pub use persist::Persist;
+
+use commands::Outcome;
+use draw::draw;
+
+pub const POLL_MS: u64 = 100;
+pub const STATS_PERIOD_MS: u64 = 1000;
+
+pub async fn run(mut tft: Option<Tft>, statics: StaticInfo, mut persist: Persist) -> ! {
+    let mut app = UiApp::new(env!("CARGO_PKG_VERSION"));
+    persist.sync_availability(&mut app);
+    draw(&mut tft, &app, Dirty::FULL);
+
+    let events = EVENTS.receiver();
+    let mut last: (Screen, bool) = (app.screen(), app.has_dialog());
+    let mut next_stats = Instant::now();
+    info!("ui: {:?}", last.0);
+
+    loop {
+        let mut dirty = Dirty::NONE;
+
+        if let Ok(event) = with_timeout(Duration::from_millis(POLL_MS), events.receive()).await {
+            info!("button {} {}", event.button.name(), event.action.name());
+            let out = app.handle(event);
+            dirty.merge(out.dirty);
+            if let Some(command) = out.command {
+                match commands::run_command(command, &mut app, &mut persist).await {
+                    Outcome::Continue(more) => dirty.merge(more),
+                    Outcome::Reboot => {
+                        draw(&mut tft, &app, dirty);
+                        esp_hal::system::software_reset();
+                    }
+                }
+                next_stats = Instant::now();
+            }
+        }
+
+        while let Ok(command) = COMMANDS.try_receive() {
+            commands::run_console(command, &persist);
+        }
+
+        let now = Instant::now();
+        dirty.merge(app.tick(now.as_millis()));
+        if now >= next_stats {
+            next_stats = now + Duration::from_millis(STATS_PERIOD_MS);
+            dirty.merge(app.set_uptime(now.as_secs() as u32));
+            dirty.merge(app.set_system_info(info::system_info(&statics, &persist.settings)));
+        }
+
+        let current = (app.screen(), app.has_dialog());
+        if current != last {
+            if current.1 {
+                info!("ui: {:?} + dialog", current.0);
+            } else {
+                info!("ui: {:?}", current.0);
+            }
+            last = current;
+        }
+
+        draw(&mut tft, &app, dirty);
+    }
+}
