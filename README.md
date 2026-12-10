@@ -1,7 +1,6 @@
 # ESP32-S3 Rust Firmware
 
 ESP32-S3 N16R8 (ESP32-S3-WROOM-1, 16 MB flash, 8 MB octal PSRAM) uchun Rust tilidagi modulli multitool firmware.
-To‘liq reja: [PLAN.md](PLAN.md).
 
 ## Holat
 Sprint 0 — Toolchain. Minimal Embassy firmware build bo‘ladi; qurilmada boot testi hali o‘tkazilmagan.
