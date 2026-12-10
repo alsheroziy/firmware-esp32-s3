@@ -884,6 +884,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "esp-storage"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2799898c6cd8e92aa1ec2cc77337717d8c5535c8228b4aa48c998f608a12981"
+dependencies = [
+ "document-features",
+ "esp-hal",
+ "esp-hal-procmacros",
+ "esp-metadata-generated",
+ "esp-rom-sys",
+ "esp-sync",
+ "esp32s3",
+]
+
+[[package]]
 name = "esp-sync"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1020,6 +1035,9 @@ dependencies = [
 [[package]]
 name = "firmware-core"
 version = "0.1.0"
+dependencies = [
+ "embedded-storage",
+]
 
 [[package]]
 name = "firmware-ui"
@@ -1589,12 +1607,14 @@ dependencies = [
  "embassy-time",
  "embedded-graphics",
  "embedded-hal-bus",
+ "embedded-storage",
  "esp-alloc",
  "esp-backtrace",
  "esp-bootloader-esp-idf",
  "esp-hal",
  "esp-println",
  "esp-rtos",
+ "esp-storage",
  "firmware-core",
  "firmware-ui",
  "heapless 0.9.4",

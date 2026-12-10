@@ -21,7 +21,8 @@ use rust_firmware::board::Board;
 use rust_firmware::drivers::buttons::{self, Buttons};
 use rust_firmware::drivers::{console, display};
 use rust_firmware::runtime;
-use rust_firmware::ui::{self, StaticInfo};
+use rust_firmware::services::storage;
+use rust_firmware::ui::{self, Persist, StaticInfo};
 
 extern crate alloc;
 
@@ -81,6 +82,16 @@ async fn main(spawner: Spawner) -> ! {
         esp_alloc::psram_allocator!(&psram);
     }
 
+    let (store, mut settings) = storage::open(board.flash);
+    settings.boot_count = settings.boot_count.wrapping_add(1);
+    info!("Boot count: {}", settings.boot_count);
+    let mut store = Some(store);
+    if let Some(s) = store.as_mut()
+        && !storage::save(s, &settings)
+    {
+        store = None;
+    }
+
     let timg0 = TimerGroup::new(board.timg0);
     esp_rtos::start(timg0.timer0);
     info!("Embassy initialized");
@@ -126,6 +137,7 @@ async fn main(spawner: Spawner) -> ! {
             cpu_mhz: 240,
             reset,
         },
+        Persist { store, settings },
     )
     .await
 }

@@ -93,11 +93,12 @@ impl Screen {
     }
 }
 
-const SETTINGS_ITEMS: [&str; 3] = ["About", "Display test", "Reboot"];
+const SETTINGS_ITEMS: [&str; 4] = ["About", "Display test", "Reset settings", "Reboot"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Reboot,
+    ResetSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -185,13 +186,14 @@ pub struct SystemInfo {
     pub heap_total: u32,
     pub psram_kb: u32,
     pub cpu_mhz: u32,
+    pub boot_count: u32,
     pub reset: String<16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DialogKind {
     Info,
-    ConfirmReboot,
+    Confirm(Command),
 }
 
 struct Dialog {
@@ -204,6 +206,7 @@ struct Dialog {
 
 const OK_BUTTONS: &[&str] = &["OK"];
 const REBOOT_BUTTONS: &[&str] = &["Cancel", "Reboot"];
+const RESET_BUTTONS: &[&str] = &["Cancel", "Reset"];
 
 pub struct UiApp {
     version: &'static str,
@@ -454,18 +457,22 @@ impl UiApp {
                     .into()
                 }
                 1 => self.push(Screen::DisplayTest).into(),
-                _ => {
-                    let mut message = String::new();
-                    let _ = message.push_str("Restart the\ndevice now?");
-                    self.dialog = Some(Dialog {
-                        kind: DialogKind::ConfirmReboot,
-                        title: "Reboot?",
-                        message,
-                        buttons: REBOOT_BUTTONS,
-                        focus: 0,
-                    });
-                    Dirty::dialog().into()
-                }
+                2 => self
+                    .confirm_dialog(
+                        Command::ResetSettings,
+                        "Reset?",
+                        "Erase saved\nsettings?",
+                        RESET_BUTTONS,
+                    )
+                    .into(),
+                _ => self
+                    .confirm_dialog(
+                        Command::Reboot,
+                        "Reboot?",
+                        "Restart the\ndevice now?",
+                        REBOOT_BUTTONS,
+                    )
+                    .into(),
             },
             _ => UiOutput::default(),
         }
@@ -476,6 +483,25 @@ impl UiApp {
             Button::Back | Button::Left => self.pop(),
             _ => Dirty::NONE,
         }
+    }
+
+    fn confirm_dialog(
+        &mut self,
+        command: Command,
+        title: &'static str,
+        text: &str,
+        buttons: &'static [&'static str],
+    ) -> Dirty {
+        let mut message = String::new();
+        let _ = message.push_str(text);
+        self.dialog = Some(Dialog {
+            kind: DialogKind::Confirm(command),
+            title,
+            message,
+            buttons,
+            focus: 0,
+        });
+        Dirty::dialog()
     }
 
     fn info_dialog(&mut self, title: &'static str, args: core::fmt::Arguments<'_>) -> Dirty {
@@ -506,11 +532,14 @@ impl UiApp {
                 Dirty::dialog().into()
             }
             Button::Ok => {
-                let confirmed = dialog.kind == DialogKind::ConfirmReboot && dialog.focus == 1;
+                let command = match dialog.kind {
+                    DialogKind::Confirm(command) if dialog.focus == 1 => Some(command),
+                    _ => None,
+                };
                 self.dialog = None;
                 UiOutput {
                     dirty: Dirty::content(),
-                    command: confirmed.then_some(Command::Reboot),
+                    command,
                 }
             }
             Button::Back => {
@@ -657,11 +686,15 @@ impl UiApp {
         let mut fw: String<12> = String::new();
         let _ = write!(fw, "v{}", self.version);
 
-        let lines: [(&str, &str); 6] = [
+        let mut boots: String<12> = String::new();
+        let _ = write!(boots, "{}", self.info.boot_count);
+
+        let lines: [(&str, &str); 7] = [
             ("Uptime", &self.clock),
             ("Heap", &heap),
             ("PSRAM", &psram),
             ("CPU", &cpu),
+            ("Boots", &boots),
             ("Reset", &self.info.reset),
             ("Firmware", &fw),
         ];
@@ -778,6 +811,7 @@ mod tests {
         app.handle(press(Button::Ok));
         app.handle(press(Button::Down));
         app.handle(press(Button::Down));
+        app.handle(press(Button::Down));
         app.handle(press(Button::Ok));
         assert!(app.has_dialog());
 
@@ -789,6 +823,24 @@ mod tests {
         assert_eq!(app.handle(press(Button::Right)).dirty, Dirty::dialog());
         let out = app.handle(press(Button::Ok));
         assert_eq!(out.command, Some(Command::Reboot));
+    }
+
+    #[test]
+    fn reset_settings_requires_confirmation() {
+        let mut app = booted();
+        select(&mut app, AppId::Settings);
+        app.handle(press(Button::Ok));
+        app.handle(press(Button::Down));
+        app.handle(press(Button::Down));
+        app.handle(press(Button::Ok));
+        assert!(app.has_dialog());
+        assert_eq!(app.handle(press(Button::Back)).command, None);
+        app.handle(press(Button::Ok));
+        app.handle(press(Button::Right));
+        assert_eq!(
+            app.handle(press(Button::Ok)).command,
+            Some(Command::ResetSettings)
+        );
     }
 
     #[test]

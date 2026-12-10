@@ -5,3 +5,4 @@ rust-version = "1.100"
 version      = "0.1.0"
 
 [dependencies]
+embedded-storage = "0.3.2"

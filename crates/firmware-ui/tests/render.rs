@@ -94,6 +94,7 @@ fn info(heap_used: u32) -> SystemInfo {
         heap_total: 64 * 1024,
         psram_kb: 8192,
         cpu_mhz: 240,
+        boot_count: 7,
         reset,
     }
 }
@@ -233,6 +234,10 @@ fn snapshots() {
     assert_covered(&full(&app), "display test");
     app.handle(press(Button::Back));
     full(&app).save("07_settings");
+    app.handle(press(Button::Down));
+    app.handle(press(Button::Ok));
+    full(&app).save("10_dialog_reset");
+    app.handle(press(Button::Back));
     app.handle(press(Button::Down));
     app.handle(press(Button::Ok));
     app.handle(press(Button::Right));
