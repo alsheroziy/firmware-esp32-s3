@@ -3,10 +3,8 @@ mod draw;
 mod info;
 mod persist;
 
-use core::fmt::Write;
 use embassy_time::{Duration, Instant, with_timeout};
 use firmware_ui::{AppId, Availability, Dirty, Screen, UiApp};
-use heapless::String;
 use log::info;
 
 use crate::drivers::buttons::EVENTS;
@@ -26,11 +24,8 @@ pub async fn run(mut tft: Option<Tft>, statics: StaticInfo, mut persist: Persist
     let mut app = UiApp::new(env!("CARGO_PKG_VERSION"));
     persist.sync_availability(&mut app);
     match statics.nfc {
-        Some((major, minor)) => {
+        Some(_) => {
             app.set_availability(AppId::Nfc, Availability::Planned(5));
-            let mut sub: String<20> = String::new();
-            let _ = write!(sub, "PN532 v{major}.{minor}");
-            app.set_subtitle(AppId::Nfc, &sub);
         }
         None => {
             app.set_availability(AppId::Nfc, Availability::NotConnected);

@@ -5,10 +5,9 @@ use embedded_graphics::prelude::*;
 use firmware_core::input::{Button, ButtonAction, ButtonEvent};
 use heapless::{String, Vec};
 
-use crate::icons::{self, Icon};
 use crate::list::{ListChange, ListState};
-use crate::theme::{COMPACT, ListLayout, TALL};
-use crate::widgets::{self, DialogView, Hint, Key, RowView};
+use crate::theme::{CARDS, ListLayout};
+use crate::widgets::{self, DialogView, RowView};
 
 pub const BOOT_MS: u64 = 1200;
 const STACK_DEPTH: usize = 6;
@@ -50,40 +49,14 @@ impl Availability {
 struct HomeEntry {
     id: AppId,
     label: &'static str,
-    about: &'static str,
-    icon: &'static Icon,
     availability: Availability,
-    subtitle: String<20>,
 }
 
-const fn entry(
-    id: AppId,
-    label: &'static str,
-    about: &'static str,
-    icon: &'static Icon,
-    availability: Availability,
-) -> HomeEntry {
+const fn entry(id: AppId, label: &'static str, availability: Availability) -> HomeEntry {
     HomeEntry {
         id,
         label,
-        about,
-        icon,
         availability,
-        subtitle: String::new(),
-    }
-}
-
-impl HomeEntry {
-    fn subtitle(&self) -> &str {
-        if !self.subtitle.is_empty() {
-            return &self.subtitle;
-        }
-        match self.availability {
-            Availability::Ready => self.about,
-            Availability::Planned(_) => "Coming soon",
-            Availability::NotConnected => "Not connected",
-            Availability::Disabled => "Disabled",
-        }
     }
 }
 
@@ -306,55 +279,13 @@ impl UiApp {
             files: ListState::default(),
             file_rows: Vec::new(),
             apps: [
-                entry(
-                    AppId::Wifi,
-                    "Wi-Fi",
-                    "Networks",
-                    &icons::WIFI,
-                    Availability::Planned(4),
-                ),
-                entry(
-                    AppId::Ble,
-                    "Bluetooth",
-                    "Nearby devices",
-                    &icons::BLE,
-                    Availability::Planned(4),
-                ),
-                entry(
-                    AppId::Nfc,
-                    "NFC",
-                    "Cards and tags",
-                    &icons::NFC,
-                    Availability::NotConnected,
-                ),
-                entry(
-                    AppId::Ir,
-                    "Infrared",
-                    "Remotes",
-                    &icons::IR,
-                    Availability::Planned(6),
-                ),
-                entry(
-                    AppId::Files,
-                    "Files",
-                    "Internal storage",
-                    &icons::FOLDER,
-                    Availability::NotConnected,
-                ),
-                entry(
-                    AppId::Diagnostics,
-                    "Diagnostics",
-                    "System status",
-                    &icons::CHART,
-                    Availability::Ready,
-                ),
-                entry(
-                    AppId::Settings,
-                    "Settings",
-                    "Device options",
-                    &icons::GEAR,
-                    Availability::Ready,
-                ),
+                entry(AppId::Wifi, "Wi-Fi", Availability::Planned(4)),
+                entry(AppId::Ble, "Bluetooth", Availability::Planned(4)),
+                entry(AppId::Nfc, "NFC", Availability::NotConnected),
+                entry(AppId::Ir, "Infrared", Availability::Planned(6)),
+                entry(AppId::Files, "Files", Availability::NotConnected),
+                entry(AppId::Diagnostics, "Diagnostics", Availability::Ready),
+                entry(AppId::Settings, "Settings", Availability::Ready),
             ],
             toast: None,
             now_ms: 0,
@@ -440,23 +371,6 @@ impl UiApp {
 
     pub fn toast(&self) -> Option<&str> {
         self.toast.as_ref().map(|(t, _)| t.as_str())
-    }
-
-    pub fn set_subtitle(&mut self, id: AppId, text: &str) -> Dirty {
-        let Some(index) = self.apps.iter().position(|e| e.id == id) else {
-            return Dirty::NONE;
-        };
-        let mut sub: String<20> = String::new();
-        for ch in text.chars() {
-            if sub.push(ch).is_err() {
-                break;
-            }
-        }
-        if self.apps[index].subtitle == sub {
-            return Dirty::NONE;
-        }
-        self.apps[index].subtitle = sub;
-        self.home_row_dirty(index)
     }
 
     fn home_row_dirty(&self, index: usize) -> Dirty {
@@ -581,7 +495,7 @@ impl UiApp {
     }
 
     fn handle_home(&mut self, button: Button) -> UiOutput {
-        if let Some(d) = Self::list_nav(&mut self.home, HOME_LEN, TALL, button) {
+        if let Some(d) = Self::list_nav(&mut self.home, HOME_LEN, CARDS, button) {
             return d.into();
         }
         if !matches!(button, Button::Ok | Button::Right) {
@@ -615,7 +529,7 @@ impl UiApp {
     }
 
     fn handle_files(&mut self, button: Button) -> UiOutput {
-        if let Some(d) = Self::list_nav(&mut self.files, self.file_rows.len(), COMPACT, button) {
+        if let Some(d) = Self::list_nav(&mut self.files, self.file_rows.len(), CARDS, button) {
             return d.into();
         }
         match button {
@@ -657,7 +571,7 @@ impl UiApp {
     }
 
     fn handle_settings(&mut self, button: Button) -> UiOutput {
-        if let Some(d) = Self::list_nav(&mut self.settings, SETTINGS_ITEMS.len(), COMPACT, button) {
+        if let Some(d) = Self::list_nav(&mut self.settings, SETTINGS_ITEMS.len(), CARDS, button) {
             return d.into();
         }
         match button {
@@ -776,19 +690,17 @@ impl UiApp {
     fn home_row(&self, index: usize) -> RowView<'_> {
         let e = &self.apps[index];
         RowView {
-            icon: Some(e.icon),
+            number: Some(index + 1),
             label: e.label,
-            subtitle: e.subtitle(),
-            tag: if e.availability.is_ready() { ">" } else { "" },
+            tag: ">",
             enabled: e.availability.is_ready(),
         }
     }
 
     fn settings_row(&self, index: usize) -> RowView<'_> {
         RowView {
-            icon: None,
+            number: None,
             label: SETTINGS_ITEMS[index],
-            subtitle: "",
             tag: ">",
             enabled: true,
         }
@@ -797,16 +709,14 @@ impl UiApp {
     fn file_row(&self, index: usize) -> RowView<'_> {
         match self.file_rows.get(index) {
             Some(row) => RowView {
-                icon: None,
+                number: None,
                 label: &row.entry.name,
-                subtitle: "",
                 tag: &row.tag,
                 enabled: true,
             },
             None => RowView {
-                icon: None,
+                number: None,
                 label: "",
-                subtitle: "",
                 tag: "",
                 enabled: false,
             },
@@ -815,10 +725,10 @@ impl UiApp {
 
     fn list_view(&self) -> Option<(&ListState, usize, ListLayout)> {
         match self.screen() {
-            Screen::Home => Some((&self.home, HOME_LEN, TALL)),
-            Screen::Settings => Some((&self.settings, SETTINGS_ITEMS.len(), COMPACT)),
+            Screen::Home => Some((&self.home, HOME_LEN, CARDS)),
+            Screen::Settings => Some((&self.settings, SETTINGS_ITEMS.len(), CARDS)),
             Screen::Files if !self.file_rows.is_empty() => {
-                Some((&self.files, self.file_rows.len(), COMPACT))
+                Some((&self.files, self.file_rows.len(), CARDS))
             }
             _ => None,
         }
@@ -857,7 +767,8 @@ impl UiApp {
             widgets::status_bar(d, screen.title(), &self.clock)?;
         }
         if dirty.full || dirty.content || dirty.dialog || dirty.footer {
-            widgets::footer(d, self.hints(), self.toast())?;
+            let (left, right) = self.footer_labels();
+            widgets::footer(d, left, right, self.toast())?;
         }
         if dirty.full || dirty.content {
             self.render_content(d)?;
@@ -880,44 +791,20 @@ impl UiApp {
         Ok(())
     }
 
-    fn hints(&self) -> &'static [Hint] {
-        const MOVE: Hint = Hint {
-            key: Key::UpDown,
-            label: "Move",
-        };
-        const OPEN: Hint = Hint {
-            key: Key::Ok,
-            label: "Open",
-        };
-        const BACK: Hint = Hint {
-            key: Key::Back,
-            label: "Back",
-        };
-        const CHOOSE: Hint = Hint {
-            key: Key::UpDown,
-            label: "Choose",
-        };
-        const CONFIRM: Hint = Hint {
-            key: Key::Ok,
-            label: "OK",
-        };
-        const CLOSE: Hint = Hint {
-            key: Key::Ok,
-            label: "Close",
-        };
+    fn footer_labels(&self) -> (&'static str, &'static str) {
         if let Some(dialog) = &self.dialog {
             return if dialog.buttons.len() > 1 {
-                &[CHOOSE, CONFIRM]
+                ("BACK", "SELECT")
             } else {
-                &[CLOSE]
+                ("", "CLOSE")
             };
         }
         match self.screen() {
-            Screen::Home => &[MOVE, OPEN],
-            Screen::Settings => &[MOVE, OPEN, BACK],
-            Screen::Files if self.file_rows.is_empty() => &[BACK],
-            Screen::Files => &[MOVE, OPEN, BACK],
-            _ => &[BACK],
+            Screen::Home => ("READY", "SELECT"),
+            Screen::Settings => ("BACK", "SELECT"),
+            Screen::Files if self.file_rows.is_empty() => ("BACK", ""),
+            Screen::Files => ("BACK", "SELECT"),
+            _ => ("BACK", ""),
         }
     }
 
@@ -1068,7 +955,7 @@ mod tests {
     #[test]
     fn scrolling_marks_content() {
         let mut app = booted();
-        for _ in 0..TALL.visible - 1 {
+        for _ in 0..CARDS.visible - 1 {
             app.handle(press(Button::Down));
         }
         assert_eq!(app.handle(press(Button::Down)).dirty, Dirty::content());

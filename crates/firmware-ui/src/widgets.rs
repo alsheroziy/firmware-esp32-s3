@@ -1,13 +1,12 @@
-use embedded_graphics::mono_font::ascii::{FONT_6X10, FONT_6X13_BOLD, FONT_10X20};
+use embedded_graphics::mono_font::ascii::{FONT_6X10, FONT_6X13_BOLD, FONT_7X13, FONT_10X20};
 use embedded_graphics::mono_font::{MonoFont, MonoTextStyle, MonoTextStyleBuilder};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{
-    Circle, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle, Triangle,
+    PrimitiveStyle, PrimitiveStyleBuilder, Rectangle, RoundedRectangle,
 };
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyle, TextStyleBuilder};
 
-use crate::icons::{self, Icon};
 use crate::theme::*;
 
 fn style(
@@ -33,21 +32,24 @@ pub fn status_bar<D>(d: &mut D, title: &str, right: &str) -> Result<(), D::Error
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    let bar = status_rect();
-    d.fill_solid(
-        &Rectangle::new(bar.top_left, Size::new(WIDTH, STATUS_H - 1)),
-        STATUS_BG,
-    )?;
-    d.fill_solid(
-        &Rectangle::new(Point::new(0, STATUS_H as i32 - 1), Size::new(WIDTH, 1)),
-        ACCENT,
-    )?;
-    let s = style(&FONT_6X10, STATUS_FG, STATUS_BG);
-    Text::with_text_style(title, Point::new(3, 2), s, aligned(Alignment::Left)).draw(d)?;
+    d.fill_solid(&status_rect(), STATUS_BG)?;
+    let mut upper: heapless::String<20> = heapless::String::new();
+    for ch in title.chars() {
+        if upper.push(ch.to_ascii_uppercase()).is_err() {
+            break;
+        }
+    }
+    Text::with_text_style(
+        &upper,
+        Point::new(CARD_X + 1, 4),
+        style(&FONT_6X10, STATUS_FG, STATUS_BG),
+        aligned(Alignment::Left),
+    )
+    .draw(d)?;
     Text::with_text_style(
         right,
-        Point::new(WIDTH as i32 - 3, 2),
-        style(&FONT_6X10, MUTED, STATUS_BG),
+        Point::new(WIDTH as i32 - 4, 4),
+        style(&FONT_6X10, ACCENT, STATUS_BG),
         aligned(Alignment::Right),
     )
     .draw(d)?;
@@ -55,9 +57,8 @@ where
 }
 
 pub struct RowView<'a> {
-    pub icon: Option<&'a Icon>,
+    pub number: Option<usize>,
     pub label: &'a str,
-    pub subtitle: &'a str,
     pub tag: &'a str,
     pub enabled: bool,
 }
@@ -73,54 +74,48 @@ where
     D: DrawTarget<Color = Rgb565>,
 {
     let rect = layout.row_rect(slot);
-    let bg = if selected { SELECT_BG } else { BG };
+    d.fill_solid(&rect, BG)?;
+    let card_bg = if selected { SELECT_BG } else { CARD };
     let fg = match (row.enabled, selected) {
         (_, true) => SELECT_FG,
         (true, false) => FG,
         (false, false) => DISABLED,
     };
-    d.fill_solid(&rect, bg)?;
-
     let y = rect.top_left.y;
-    let two_line = !row.subtitle.is_empty() && layout.row_h >= 24;
-    let label_y = if two_line { y + 3 } else { y + 4 };
-    let icon_y = y + (layout.row_h as i32 - icons::SIZE as i32) / 2;
-    let text_x = match row.icon {
-        Some(icon) => {
-            icon.draw(d, Point::new(5, icon_y), fg)?;
-            5 + icons::SIZE as i32 + 6
-        }
-        None => 6,
-    };
+    let card = Rectangle::new(Point::new(CARD_X, y), Size::new(CARD_W, CARD_H));
+    RoundedRectangle::with_equal_corners(card, Size::new(4, 4))
+        .into_styled(PrimitiveStyle::with_fill(card_bg))
+        .draw(d)?;
+
+    let text_y = y + 4;
+    let text = style(&FONT_7X13, fg, card_bg);
+    let mut x = CARD_X + 5;
+    if let Some(n) = row.number {
+        let mut num: heapless::String<4> = heapless::String::new();
+        let _ = core::fmt::Write::write_fmt(&mut num, format_args!("{n:02}"));
+        let end =
+            Text::with_text_style(&num, Point::new(x, text_y), text, aligned(Alignment::Left))
+                .draw(d)?;
+        x = end.x + 5;
+    }
     Text::with_text_style(
         row.label,
-        Point::new(text_x, label_y),
-        style(&FONT_6X10, fg, bg),
+        Point::new(x, text_y),
+        text,
         aligned(Alignment::Left),
     )
     .draw(d)?;
 
-    if two_line {
-        let sub_fg = match (row.enabled, selected) {
-            (_, true) => SELECT_SUB,
+    if !row.tag.is_empty() {
+        let tag_fg = match (row.enabled, selected) {
+            (_, true) => SELECT_FG,
             (true, false) => MUTED,
             (false, false) => DISABLED,
         };
         Text::with_text_style(
-            row.subtitle,
-            Point::new(text_x, y + 14),
-            style(&FONT_6X10, sub_fg, bg),
-            aligned(Alignment::Left),
-        )
-        .draw(d)?;
-    }
-
-    if !row.tag.is_empty() {
-        let tag_fg = if selected { SELECT_FG } else { MUTED };
-        Text::with_text_style(
             row.tag,
-            Point::new(ROW_W as i32 - 3, label_y),
-            style(&FONT_6X10, tag_fg, bg),
+            Point::new(CARD_X + CARD_W as i32 - 4, text_y),
+            style(&FONT_7X13, tag_fg, card_bg),
             aligned(Alignment::Right),
         )
         .draw(d)?;
@@ -164,7 +159,7 @@ where
         return Ok(());
     }
     let track_h = CONTENT_H - 4;
-    let track = Rectangle::new(Point::new(x + 1, CONTENT_Y + 2), Size::new(2, track_h));
+    let track = Rectangle::new(Point::new(x + 1, CONTENT_Y + 2), Size::new(1, track_h));
     d.fill_solid(&track, TRACK)?;
     let thumb_h = ((track_h as usize * visible) / len).max(6) as u32;
     let max_scroll = len - visible;
@@ -172,7 +167,7 @@ where
     d.fill_solid(
         &Rectangle::new(
             Point::new(x + 1, CONTENT_Y + 2 + thumb_y),
-            Size::new(2, thumb_h),
+            Size::new(1, thumb_h),
         ),
         ACCENT,
     )
@@ -234,63 +229,20 @@ where
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Key {
-    UpDown,
-    Ok,
-    Back,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Hint {
-    pub key: Key,
-    pub label: &'static str,
-}
-
-fn key_glyph<D>(d: &mut D, key: Key, x: i32, color: Rgb565) -> Result<(), D::Error>
-where
-    D: DrawTarget<Color = Rgb565>,
-{
-    let fill = PrimitiveStyle::with_fill(color);
-    let y = FOOTER_Y + 2;
-    match key {
-        Key::UpDown => {
-            Triangle::new(
-                Point::new(x + 3, y),
-                Point::new(x, y + 3),
-                Point::new(x + 6, y + 3),
-            )
-            .into_styled(fill)
-            .draw(d)?;
-            Triangle::new(
-                Point::new(x, y + 5),
-                Point::new(x + 6, y + 5),
-                Point::new(x + 3, y + 8),
-            )
-            .into_styled(fill)
-            .draw(d)
-        }
-        Key::Ok => Circle::new(Point::new(x, y), 8).into_styled(fill).draw(d),
-        Key::Back => Triangle::new(
-            Point::new(x, y + 4),
-            Point::new(x + 6, y),
-            Point::new(x + 6, y + 8),
-        )
-        .into_styled(fill)
-        .draw(d),
-    }
-}
-
-pub fn footer<D>(d: &mut D, hints: &[Hint], toast: Option<&str>) -> Result<(), D::Error>
+pub fn footer<D>(d: &mut D, left: &str, right: &str, toast: Option<&str>) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,
 {
     let rect = footer_rect();
     if let Some(text) = toast {
-        d.fill_solid(&rect, TOAST_BG)?;
+        d.fill_solid(&rect, BG)?;
+        let pill = Rectangle::new(Point::new(CARD_X, FOOTER_Y + 1), Size::new(CARD_W, 12));
+        RoundedRectangle::with_equal_corners(pill, Size::new(3, 3))
+            .into_styled(PrimitiveStyle::with_fill(TOAST_BG))
+            .draw(d)?;
         return Text::with_text_style(
             text,
-            Point::new(WIDTH as i32 / 2, FOOTER_Y + 1),
+            Point::new(CARD_X + CARD_W as i32 / 2, FOOTER_Y + 2),
             style(&FONT_6X10, TOAST_FG, TOAST_BG),
             aligned(Alignment::Center),
         )
@@ -298,22 +250,20 @@ where
         .map(|_| ());
     }
     d.fill_solid(&rect, FOOTER_BG)?;
-    d.fill_solid(
-        &Rectangle::new(Point::new(0, FOOTER_Y), Size::new(WIDTH, 1)),
-        TRACK,
-    )?;
-    let mut x = 3;
-    for hint in hints {
-        key_glyph(d, hint.key, x, ACCENT)?;
-        let end = Text::with_text_style(
-            hint.label,
-            Point::new(x + 9, FOOTER_Y + 1),
-            style(&FONT_6X10, MUTED, FOOTER_BG),
-            aligned(Alignment::Left),
-        )
-        .draw(d)?;
-        x = end.x + 6;
-    }
+    Text::with_text_style(
+        left,
+        Point::new(CARD_X + 1, FOOTER_Y + 3),
+        style(&FONT_6X10, MUTED, FOOTER_BG),
+        aligned(Alignment::Left),
+    )
+    .draw(d)?;
+    Text::with_text_style(
+        right,
+        Point::new(WIDTH as i32 - 4, FOOTER_Y + 3),
+        style(&FONT_6X10, ACCENT, FOOTER_BG),
+        aligned(Alignment::Right),
+    )
+    .draw(d)?;
     Ok(())
 }
 
