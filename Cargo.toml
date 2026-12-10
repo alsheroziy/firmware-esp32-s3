@@ -32,6 +32,7 @@ esp-backtrace = { version = "0.21.0", features = [
 esp-println = { version = "0.19.0", features = ["esp32s3", "log-04"] }
 
 firmware-core = { path = "crates/firmware-core" }
+firmware-ui = { path = "crates/firmware-ui" }
 embassy-sync = "0.9.0"
 embedded-graphics = "0.8.2"
 embedded-hal-bus = "0.3.0"
@@ -54,4 +55,4 @@ lto           = 'fat'
 opt-level     = 's'
 
 [workspace]
-members = ["crates/firmware-core"]
+members = ["crates/firmware-core", "crates/firmware-ui"]

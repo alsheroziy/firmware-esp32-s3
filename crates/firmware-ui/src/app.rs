@@ -1,0 +1,849 @@
+use core::fmt::Write;
+
+use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::prelude::*;
+use firmware_core::input::{Button, ButtonAction, ButtonEvent};
+use heapless::{String, Vec};
+
+use crate::icons::{self, Icon};
+use crate::list::{ListChange, ListState};
+use crate::theme::VISIBLE_ROWS;
+use crate::widgets::{self, DialogView, RowView};
+
+pub const BOOT_MS: u64 = 1200;
+const STACK_DEPTH: usize = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppId {
+    Wifi,
+    Ble,
+    Nfc,
+    Files,
+    Diagnostics,
+    Settings,
+    Usb,
+    Ir,
+    Radio,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Availability {
+    Ready,
+    Planned(u8),
+    NotConnected,
+    Disabled,
+}
+
+impl Availability {
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Availability::Ready => ">",
+            Availability::Planned(_) => "soon",
+            Availability::NotConnected => "n/c",
+            Availability::Disabled => "off",
+        }
+    }
+
+    pub const fn is_ready(self) -> bool {
+        matches!(self, Availability::Ready)
+    }
+}
+
+struct HomeEntry {
+    id: AppId,
+    label: &'static str,
+    icon: &'static Icon,
+    availability: Availability,
+}
+
+const fn entry(
+    id: AppId,
+    label: &'static str,
+    icon: &'static Icon,
+    availability: Availability,
+) -> HomeEntry {
+    HomeEntry {
+        id,
+        label,
+        icon,
+        availability,
+    }
+}
+
+const HOME_LEN: usize = 9;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Boot,
+    Home,
+    Diagnostics,
+    Settings,
+    DisplayTest,
+}
+
+impl Screen {
+    pub const fn title(self) -> &'static str {
+        match self {
+            Screen::Boot => "",
+            Screen::Home => "Home",
+            Screen::Diagnostics => "Diagnostics",
+            Screen::Settings => "Settings",
+            Screen::DisplayTest => "Display test",
+        }
+    }
+}
+
+const SETTINGS_ITEMS: [&str; 3] = ["About", "Display test", "Reboot"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Reboot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Dirty {
+    pub full: bool,
+    pub status: bool,
+    pub content: bool,
+    pub rows: u32,
+    pub dialog: bool,
+}
+
+impl Dirty {
+    pub const NONE: Dirty = Dirty {
+        full: false,
+        status: false,
+        content: false,
+        rows: 0,
+        dialog: false,
+    };
+
+    pub const FULL: Dirty = Dirty {
+        full: true,
+        ..Dirty::NONE
+    };
+
+    pub const fn is_empty(&self) -> bool {
+        !self.full && !self.status && !self.content && self.rows == 0 && !self.dialog
+    }
+
+    pub fn merge(&mut self, other: Dirty) {
+        self.full |= other.full;
+        self.status |= other.status;
+        self.content |= other.content;
+        self.rows |= other.rows;
+        self.dialog |= other.dialog;
+    }
+
+    const fn status() -> Dirty {
+        Dirty {
+            status: true,
+            ..Dirty::NONE
+        }
+    }
+
+    const fn content() -> Dirty {
+        Dirty {
+            content: true,
+            ..Dirty::NONE
+        }
+    }
+
+    const fn dialog() -> Dirty {
+        Dirty {
+            dialog: true,
+            ..Dirty::NONE
+        }
+    }
+
+    const fn rows(mask: u32) -> Dirty {
+        Dirty {
+            rows: mask,
+            ..Dirty::NONE
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UiOutput {
+    pub dirty: Dirty,
+    pub command: Option<Command>,
+}
+
+impl From<Dirty> for UiOutput {
+    fn from(dirty: Dirty) -> Self {
+        UiOutput {
+            dirty,
+            command: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SystemInfo {
+    pub heap_used: u32,
+    pub heap_total: u32,
+    pub psram_kb: u32,
+    pub cpu_mhz: u32,
+    pub reset: String<16>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DialogKind {
+    Info,
+    ConfirmReboot,
+}
+
+struct Dialog {
+    kind: DialogKind,
+    title: &'static str,
+    message: String<64>,
+    buttons: &'static [&'static str],
+    focus: usize,
+}
+
+const OK_BUTTONS: &[&str] = &["OK"];
+const REBOOT_BUTTONS: &[&str] = &["Cancel", "Reboot"];
+
+pub struct UiApp {
+    version: &'static str,
+    stack: Vec<Screen, STACK_DEPTH>,
+    home: ListState,
+    settings: ListState,
+    apps: [HomeEntry; HOME_LEN],
+    dialog: Option<Dialog>,
+    clock: String<10>,
+    uptime_s: u32,
+    info: SystemInfo,
+}
+
+impl UiApp {
+    pub fn new(version: &'static str) -> Self {
+        let mut stack = Vec::new();
+        let _ = stack.push(Screen::Boot);
+        Self {
+            version,
+            stack,
+            home: ListState::default(),
+            settings: ListState::default(),
+            apps: [
+                entry(AppId::Wifi, "Wi-Fi", &icons::WIFI, Availability::Planned(4)),
+                entry(AppId::Ble, "BLE", &icons::BLE, Availability::Planned(4)),
+                entry(AppId::Nfc, "NFC", &icons::NFC, Availability::NotConnected),
+                entry(
+                    AppId::Files,
+                    "Files",
+                    &icons::FOLDER,
+                    Availability::NotConnected,
+                ),
+                entry(
+                    AppId::Diagnostics,
+                    "Diagnostics",
+                    &icons::CHART,
+                    Availability::Ready,
+                ),
+                entry(
+                    AppId::Settings,
+                    "Settings",
+                    &icons::GEAR,
+                    Availability::Ready,
+                ),
+                entry(AppId::Usb, "USB", &icons::USB, Availability::Disabled),
+                entry(AppId::Ir, "IR", &icons::IR, Availability::Disabled),
+                entry(AppId::Radio, "Radio", &icons::RADIO, Availability::Disabled),
+            ],
+            dialog: None,
+            clock: String::new(),
+            uptime_s: 0,
+            info: SystemInfo::default(),
+        }
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.stack.last().copied().unwrap_or(Screen::Home)
+    }
+
+    pub fn depth(&self) -> usize {
+        self.stack.len()
+    }
+
+    pub fn has_dialog(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    pub fn selected_app(&self) -> AppId {
+        self.apps[self.home.selected].id
+    }
+
+    pub fn availability(&self, id: AppId) -> Availability {
+        self.apps
+            .iter()
+            .find(|e| e.id == id)
+            .map_or(Availability::Disabled, |e| e.availability)
+    }
+
+    pub fn set_availability(&mut self, id: AppId, availability: Availability) -> Dirty {
+        let Some(index) = self.apps.iter().position(|e| e.id == id) else {
+            return Dirty::NONE;
+        };
+        if self.apps[index].availability == availability {
+            return Dirty::NONE;
+        }
+        self.apps[index].availability = availability;
+        if self.screen() != Screen::Home {
+            return Dirty::NONE;
+        }
+        if self.dialog.is_some() {
+            Dirty::content()
+        } else {
+            Dirty::rows(1 << index)
+        }
+    }
+
+    pub fn tick(&mut self, now_ms: u64) -> Dirty {
+        if self.screen() == Screen::Boot && now_ms >= BOOT_MS {
+            self.go_home()
+        } else {
+            Dirty::NONE
+        }
+    }
+
+    pub fn set_uptime(&mut self, seconds: u32) -> Dirty {
+        self.uptime_s = seconds;
+        let mut text: String<10> = String::new();
+        let _ = write!(
+            text,
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            (seconds / 60) % 60,
+            seconds % 60
+        );
+        if text == self.clock {
+            return Dirty::NONE;
+        }
+        self.clock = text;
+        match self.screen() {
+            Screen::Boot => Dirty::NONE,
+            Screen::Diagnostics => {
+                let mut d = Dirty::status();
+                d.merge(Dirty::content());
+                d
+            }
+            _ => Dirty::status(),
+        }
+    }
+
+    pub fn set_system_info(&mut self, info: SystemInfo) -> Dirty {
+        if info == self.info {
+            return Dirty::NONE;
+        }
+        self.info = info;
+        if self.screen() == Screen::Diagnostics {
+            Dirty::content()
+        } else {
+            Dirty::NONE
+        }
+    }
+
+    pub fn handle(&mut self, event: ButtonEvent) -> UiOutput {
+        match (event.button, event.action) {
+            (_, ButtonAction::Released) => return UiOutput::default(),
+            (Button::Back, ButtonAction::LongPressed) => {
+                return if self.screen() != Screen::Home || self.dialog.is_some() {
+                    self.go_home().into()
+                } else {
+                    UiOutput::default()
+                };
+            }
+            (_, ButtonAction::LongPressed) => return UiOutput::default(),
+            (_, ButtonAction::Pressed) => {}
+        }
+
+        if self.screen() == Screen::Boot {
+            return self.go_home().into();
+        }
+        if self.dialog.is_some() {
+            return self.handle_dialog(event.button);
+        }
+        match self.screen() {
+            Screen::Home => self.handle_home(event.button).into(),
+            Screen::Settings => self.handle_settings(event.button),
+            Screen::Diagnostics | Screen::DisplayTest => self.handle_leaf(event.button).into(),
+            Screen::Boot => UiOutput::default(),
+        }
+    }
+
+    fn go_home(&mut self) -> Dirty {
+        self.stack.clear();
+        let _ = self.stack.push(Screen::Home);
+        self.dialog = None;
+        Dirty::FULL
+    }
+
+    fn push(&mut self, screen: Screen) -> Dirty {
+        if self.stack.push(screen).is_err() {
+            return Dirty::NONE;
+        }
+        if screen == Screen::Settings {
+            self.settings = ListState::default();
+        }
+        Dirty::FULL
+    }
+
+    fn pop(&mut self) -> Dirty {
+        if self.stack.len() <= 1 {
+            return Dirty::NONE;
+        }
+        self.stack.pop();
+        Dirty::FULL
+    }
+
+    fn list_nav(state: &mut ListState, len: usize, button: Button) -> Option<Dirty> {
+        let delta = match button {
+            Button::Up => -1,
+            Button::Down => 1,
+            _ => return None,
+        };
+        Some(match state.move_by(delta, len) {
+            ListChange::None => Dirty::NONE,
+            ListChange::Rows { old, new } => Dirty::rows((1 << old) | (1 << new)),
+            ListChange::Scrolled => Dirty::content(),
+        })
+    }
+
+    fn handle_home(&mut self, button: Button) -> Dirty {
+        if let Some(d) = Self::list_nav(&mut self.home, HOME_LEN, button) {
+            return d;
+        }
+        if !matches!(button, Button::Ok | Button::Right) {
+            return Dirty::NONE;
+        }
+        let entry = &self.apps[self.home.selected];
+        let label = entry.label;
+        match (entry.availability, entry.id) {
+            (Availability::Ready, AppId::Diagnostics) => self.push(Screen::Diagnostics),
+            (Availability::Ready, AppId::Settings) => self.push(Screen::Settings),
+            (Availability::Ready, _) => {
+                self.info_dialog(label, format_args!("Not implemented\nyet"))
+            }
+            (Availability::Planned(sprint), _) => {
+                self.info_dialog(label, format_args!("Coming in\nSprint {sprint}"))
+            }
+            (Availability::NotConnected, _) => {
+                self.info_dialog(label, format_args!("Module not\nconnected"))
+            }
+            (Availability::Disabled, _) => {
+                self.info_dialog(label, format_args!("Disabled in\nthis version"))
+            }
+        }
+    }
+
+    fn handle_settings(&mut self, button: Button) -> UiOutput {
+        if let Some(d) = Self::list_nav(&mut self.settings, SETTINGS_ITEMS.len(), button) {
+            return d.into();
+        }
+        match button {
+            Button::Back | Button::Left => self.pop().into(),
+            Button::Ok | Button::Right => match self.settings.selected {
+                0 => {
+                    let version = self.version;
+                    self.info_dialog(
+                        "About",
+                        format_args!("Rust FW v{version}\nESP32-S3 N16R8\nesp-hal + Embassy"),
+                    )
+                    .into()
+                }
+                1 => self.push(Screen::DisplayTest).into(),
+                _ => {
+                    let mut message = String::new();
+                    let _ = message.push_str("Restart the\ndevice now?");
+                    self.dialog = Some(Dialog {
+                        kind: DialogKind::ConfirmReboot,
+                        title: "Reboot?",
+                        message,
+                        buttons: REBOOT_BUTTONS,
+                        focus: 0,
+                    });
+                    Dirty::dialog().into()
+                }
+            },
+            _ => UiOutput::default(),
+        }
+    }
+
+    fn handle_leaf(&mut self, button: Button) -> Dirty {
+        match button {
+            Button::Back | Button::Left => self.pop(),
+            _ => Dirty::NONE,
+        }
+    }
+
+    fn info_dialog(&mut self, title: &'static str, args: core::fmt::Arguments<'_>) -> Dirty {
+        let mut message = String::new();
+        let _ = message.write_fmt(args);
+        self.dialog = Some(Dialog {
+            kind: DialogKind::Info,
+            title,
+            message,
+            buttons: OK_BUTTONS,
+            focus: 0,
+        });
+        Dirty::dialog()
+    }
+
+    fn handle_dialog(&mut self, button: Button) -> UiOutput {
+        let Some(dialog) = self.dialog.as_mut() else {
+            return UiOutput::default();
+        };
+        let count = dialog.buttons.len();
+        match button {
+            Button::Left | Button::Up if count > 1 => {
+                dialog.focus = (dialog.focus + count - 1) % count;
+                Dirty::dialog().into()
+            }
+            Button::Right | Button::Down if count > 1 => {
+                dialog.focus = (dialog.focus + 1) % count;
+                Dirty::dialog().into()
+            }
+            Button::Ok => {
+                let confirmed = dialog.kind == DialogKind::ConfirmReboot && dialog.focus == 1;
+                self.dialog = None;
+                UiOutput {
+                    dirty: Dirty::content(),
+                    command: confirmed.then_some(Command::Reboot),
+                }
+            }
+            Button::Back => {
+                self.dialog = None;
+                Dirty::content().into()
+            }
+            _ => UiOutput::default(),
+        }
+    }
+
+    fn home_row(&self, index: usize) -> RowView<'_> {
+        let e = &self.apps[index];
+        RowView {
+            icon: Some(e.icon),
+            label: e.label,
+            tag: e.availability.tag(),
+            enabled: e.availability.is_ready(),
+        }
+    }
+
+    fn settings_row(&self, index: usize) -> RowView<'_> {
+        RowView {
+            icon: None,
+            label: SETTINGS_ITEMS[index],
+            tag: ">",
+            enabled: true,
+        }
+    }
+
+    fn list_view(&self) -> Option<(&ListState, usize)> {
+        match self.screen() {
+            Screen::Home => Some((&self.home, HOME_LEN)),
+            Screen::Settings => Some((&self.settings, SETTINGS_ITEMS.len())),
+            _ => None,
+        }
+    }
+
+    fn row_view(&self, index: usize) -> RowView<'_> {
+        match self.screen() {
+            Screen::Settings => self.settings_row(index),
+            _ => self.home_row(index),
+        }
+    }
+
+    pub fn render<D>(&self, d: &mut D, dirty: Dirty) -> Result<(), D::Error>
+    where
+        D: DrawTarget<Color = Rgb565>,
+    {
+        let screen = self.screen();
+        if screen == Screen::Boot {
+            if dirty.full {
+                widgets::boot_screen(d, self.version)?;
+            }
+            return Ok(());
+        }
+        if screen == Screen::DisplayTest {
+            if dirty.full {
+                widgets::display_test(d)?;
+            }
+            return Ok(());
+        }
+
+        if dirty.full || dirty.status {
+            widgets::status_bar(d, screen.title(), &self.clock)?;
+        }
+        if dirty.full || dirty.content {
+            self.render_content(d)?;
+        } else if dirty.rows != 0 {
+            self.render_rows(d, dirty.rows)?;
+        }
+        if let Some(dialog) = &self.dialog
+            && (dirty.full || dirty.content || dirty.dialog)
+        {
+            widgets::dialog(
+                d,
+                &DialogView {
+                    title: dialog.title,
+                    message: &dialog.message,
+                    buttons: dialog.buttons,
+                    focus: dialog.focus,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn render_content<D>(&self, d: &mut D) -> Result<(), D::Error>
+    where
+        D: DrawTarget<Color = Rgb565>,
+    {
+        if let Some((state, len)) = self.list_view() {
+            let mut drawn = 0;
+            for slot in 0..VISIBLE_ROWS {
+                let index = state.scroll + slot;
+                if index >= len {
+                    break;
+                }
+                widgets::list_row(d, slot, &self.row_view(index), index == state.selected)?;
+                drawn += 1;
+            }
+            widgets::list_filler(d, drawn)?;
+            return widgets::scrollbar(d, len, state.scroll);
+        }
+
+        match self.screen() {
+            Screen::Diagnostics => self.render_diagnostics(d),
+            _ => widgets::clear_content(d),
+        }
+    }
+
+    fn render_rows<D>(&self, d: &mut D, mask: u32) -> Result<(), D::Error>
+    where
+        D: DrawTarget<Color = Rgb565>,
+    {
+        let Some((state, len)) = self.list_view() else {
+            return Ok(());
+        };
+        for index in 0..len.min(32) {
+            if mask & (1 << index) == 0 {
+                continue;
+            }
+            if let Some(slot) = state.slot_of(index) {
+                widgets::list_row(d, slot, &self.row_view(index), index == state.selected)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn render_diagnostics<D>(&self, d: &mut D) -> Result<(), D::Error>
+    where
+        D: DrawTarget<Color = Rgb565>,
+    {
+        let mut heap: String<20> = String::new();
+        let _ = write!(
+            heap,
+            "{}/{} KB",
+            self.info.heap_used / 1024,
+            self.info.heap_total / 1024
+        );
+        let mut psram: String<12> = String::new();
+        let _ = write!(psram, "{} KB", self.info.psram_kb);
+        let mut cpu: String<12> = String::new();
+        let _ = write!(cpu, "{} MHz", self.info.cpu_mhz);
+        let mut fw: String<12> = String::new();
+        let _ = write!(fw, "v{}", self.version);
+
+        let lines: [(&str, &str); 6] = [
+            ("Uptime", &self.clock),
+            ("Heap", &heap),
+            ("PSRAM", &psram),
+            ("CPU", &cpu),
+            ("Reset", &self.info.reset),
+            ("Firmware", &fw),
+        ];
+        for (i, (label, value)) in lines.iter().enumerate() {
+            widgets::info_line(d, i, label, value)?;
+        }
+        widgets::info_filler(d, lines.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(button: Button) -> ButtonEvent {
+        ButtonEvent {
+            button,
+            action: ButtonAction::Pressed,
+        }
+    }
+
+    fn booted() -> UiApp {
+        let mut app = UiApp::new("0.1.0");
+        assert_eq!(app.tick(BOOT_MS), Dirty::FULL);
+        app
+    }
+
+    fn select(app: &mut UiApp, id: AppId) {
+        while app.selected_app() != id {
+            app.handle(press(Button::Down));
+        }
+    }
+
+    #[test]
+    fn boot_waits_then_goes_home() {
+        let mut app = UiApp::new("0.1.0");
+        assert_eq!(app.screen(), Screen::Boot);
+        assert!(app.tick(BOOT_MS - 1).is_empty());
+        assert_eq!(app.tick(BOOT_MS), Dirty::FULL);
+        assert_eq!(app.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn any_press_skips_boot() {
+        let mut app = UiApp::new("0.1.0");
+        assert_eq!(app.handle(press(Button::Ok)).dirty, Dirty::FULL);
+        assert_eq!(app.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn release_events_are_ignored() {
+        let mut app = booted();
+        let out = app.handle(ButtonEvent {
+            button: Button::Down,
+            action: ButtonAction::Released,
+        });
+        assert_eq!(out, UiOutput::default());
+        assert_eq!(app.selected_app(), AppId::Wifi);
+    }
+
+    #[test]
+    fn focus_move_marks_only_two_rows() {
+        let mut app = booted();
+        let out = app.handle(press(Button::Down));
+        assert_eq!(out.dirty, Dirty::rows(0b11));
+        assert_eq!(app.selected_app(), AppId::Ble);
+    }
+
+    #[test]
+    fn scrolling_marks_content() {
+        let mut app = booted();
+        for _ in 0..VISIBLE_ROWS - 1 {
+            app.handle(press(Button::Down));
+        }
+        assert_eq!(app.handle(press(Button::Down)).dirty, Dirty::content());
+    }
+
+    #[test]
+    fn opens_diagnostics_and_back_returns_home_with_focus_kept() {
+        let mut app = booted();
+        select(&mut app, AppId::Diagnostics);
+        assert_eq!(app.handle(press(Button::Ok)).dirty, Dirty::FULL);
+        assert_eq!(app.screen(), Screen::Diagnostics);
+        assert_eq!(app.depth(), 2);
+        assert_eq!(app.handle(press(Button::Back)).dirty, Dirty::FULL);
+        assert_eq!(app.screen(), Screen::Home);
+        assert_eq!(app.selected_app(), AppId::Diagnostics);
+    }
+
+    #[test]
+    fn back_on_home_does_nothing() {
+        let mut app = booted();
+        assert!(app.handle(press(Button::Back)).dirty.is_empty());
+        assert_eq!(app.depth(), 1);
+    }
+
+    #[test]
+    fn unavailable_apps_show_dialog_and_back_closes_it() {
+        let mut app = booted();
+        for id in [AppId::Wifi, AppId::Nfc, AppId::Usb] {
+            select(&mut app, id);
+            assert_eq!(app.handle(press(Button::Ok)).dirty, Dirty::dialog());
+            assert!(app.has_dialog());
+            assert_eq!(app.screen(), Screen::Home);
+            assert_eq!(app.handle(press(Button::Back)).dirty, Dirty::content());
+            assert!(!app.has_dialog());
+        }
+    }
+
+    #[test]
+    fn reboot_requires_explicit_confirmation() {
+        let mut app = booted();
+        select(&mut app, AppId::Settings);
+        app.handle(press(Button::Ok));
+        app.handle(press(Button::Down));
+        app.handle(press(Button::Down));
+        app.handle(press(Button::Ok));
+        assert!(app.has_dialog());
+
+        let out = app.handle(press(Button::Ok));
+        assert_eq!(out.command, None, "default focus must be Cancel");
+        assert!(!app.has_dialog());
+
+        app.handle(press(Button::Ok));
+        assert_eq!(app.handle(press(Button::Right)).dirty, Dirty::dialog());
+        let out = app.handle(press(Button::Ok));
+        assert_eq!(out.command, Some(Command::Reboot));
+    }
+
+    #[test]
+    fn long_back_returns_home_from_anywhere() {
+        let mut app = booted();
+        select(&mut app, AppId::Settings);
+        app.handle(press(Button::Ok));
+        app.handle(press(Button::Ok));
+        assert!(app.has_dialog());
+        let out = app.handle(ButtonEvent {
+            button: Button::Back,
+            action: ButtonAction::LongPressed,
+        });
+        assert_eq!(out.dirty, Dirty::FULL);
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(!app.has_dialog());
+    }
+
+    #[test]
+    fn uptime_updates_status_only_when_text_changes() {
+        let mut app = booted();
+        assert_eq!(app.set_uptime(5), Dirty::status());
+        assert!(app.set_uptime(5).is_empty());
+        assert_eq!(app.clock.as_str(), "0:00:05");
+        app.set_uptime(3725);
+        assert_eq!(app.clock.as_str(), "1:02:05");
+    }
+
+    #[test]
+    fn system_info_redraws_only_on_diagnostics() {
+        let mut app = booted();
+        let info = SystemInfo {
+            heap_used: 1024,
+            ..SystemInfo::default()
+        };
+        assert!(app.set_system_info(info.clone()).is_empty());
+        select(&mut app, AppId::Diagnostics);
+        app.handle(press(Button::Ok));
+        let info2 = SystemInfo {
+            heap_used: 2048,
+            ..info
+        };
+        assert_eq!(app.set_system_info(info2), Dirty::content());
+    }
+
+    #[test]
+    fn availability_change_redraws_one_row() {
+        let mut app = booted();
+        assert_eq!(
+            app.set_availability(AppId::Nfc, Availability::Ready),
+            Dirty::rows(1 << 2)
+        );
+        assert!(
+            app.set_availability(AppId::Nfc, Availability::Ready)
+                .is_empty()
+        );
+    }
+}

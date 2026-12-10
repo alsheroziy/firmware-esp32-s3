@@ -1,0 +1,13 @@
+[package]
+edition      = "2024"
+name         = "firmware-ui"
+rust-version = "1.100"
+version      = "0.1.0"
+
+[dependencies]
+embedded-graphics = "0.8.2"
+firmware-core     = { path = "../firmware-core" }
+heapless          = "0.9.4"
+
+[dev-dependencies]
+png = "0.18.1"

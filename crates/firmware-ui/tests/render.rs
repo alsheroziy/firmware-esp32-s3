@@ -1,0 +1,240 @@
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::PathBuf;
+
+use embedded_graphics::pixelcolor::{Rgb565, Rgb888};
+use embedded_graphics::prelude::*;
+use firmware_core::input::{Button, ButtonAction, ButtonEvent};
+use firmware_ui::app::BOOT_MS;
+use firmware_ui::theme::{HEIGHT, WIDTH};
+use firmware_ui::{AppId, Dirty, Screen, SystemInfo, UiApp};
+
+const SENTINEL: Rgb565 = Rgb565::new(1, 62, 29);
+
+#[derive(Clone, PartialEq)]
+struct Frame {
+    px: Vec<Rgb565>,
+    out_of_bounds: usize,
+}
+
+impl Frame {
+    fn filled(color: Rgb565) -> Self {
+        Self {
+            px: vec![color; (WIDTH * HEIGHT) as usize],
+            out_of_bounds: 0,
+        }
+    }
+
+    fn get(&self, x: u32, y: u32) -> Rgb565 {
+        self.px[(y * WIDTH + x) as usize]
+    }
+
+    fn save(&self, name: &str) {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ui");
+        std::fs::create_dir_all(&dir).unwrap();
+        let scale = 3;
+        let file = File::create(dir.join(format!("{name}.png"))).unwrap();
+        let mut enc = png::Encoder::new(BufWriter::new(file), WIDTH * scale, HEIGHT * scale);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut data = Vec::with_capacity((WIDTH * HEIGHT * scale * scale * 3) as usize);
+        for y in 0..HEIGHT * scale {
+            for x in 0..WIDTH * scale {
+                let c = Rgb888::from(self.get(x / scale, y / scale));
+                data.extend_from_slice(&[c.r(), c.g(), c.b()]);
+            }
+        }
+        enc.write_header().unwrap().write_image_data(&data).unwrap();
+    }
+}
+
+impl OriginDimensions for Frame {
+    fn size(&self) -> Size {
+        Size::new(WIDTH, HEIGHT)
+    }
+}
+
+impl DrawTarget for Frame {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Rgb565>>,
+    {
+        for Pixel(p, c) in pixels {
+            if p.x < 0 || p.y < 0 || p.x >= WIDTH as i32 || p.y >= HEIGHT as i32 {
+                self.out_of_bounds += 1;
+                continue;
+            }
+            self.px[(p.y as u32 * WIDTH + p.x as u32) as usize] = c;
+        }
+        Ok(())
+    }
+}
+
+fn press(button: Button) -> ButtonEvent {
+    ButtonEvent {
+        button,
+        action: ButtonAction::Pressed,
+    }
+}
+
+fn full(app: &UiApp) -> Frame {
+    let mut f = Frame::filled(SENTINEL);
+    app.render(&mut f, Dirty::FULL).unwrap();
+    f
+}
+
+fn info(heap_used: u32) -> SystemInfo {
+    let mut reset = heapless::String::new();
+    reset.push_str("ChipPowerOn").unwrap();
+    SystemInfo {
+        heap_used,
+        heap_total: 64 * 1024,
+        psram_kb: 8192,
+        cpu_mhz: 240,
+        reset,
+    }
+}
+
+fn booted() -> UiApp {
+    let mut app = UiApp::new("0.1.0");
+    app.tick(BOOT_MS);
+    app.set_uptime(83);
+    app.set_system_info(info(21 * 1024));
+    app
+}
+
+fn select(app: &mut UiApp, id: AppId) {
+    while app.selected_app() != id {
+        app.handle(press(Button::Down));
+    }
+}
+
+fn assert_covered(frame: &Frame, what: &str) {
+    let missing = frame.px.iter().filter(|c| **c == SENTINEL).count();
+    assert_eq!(missing, 0, "{what}: {missing} pixels never drawn");
+    assert_eq!(frame.out_of_bounds, 0, "{what}: drew outside the screen");
+}
+
+#[test]
+fn every_screen_fully_covers_the_display() {
+    let mut app = UiApp::new("0.1.0");
+    assert_covered(&full(&app), "boot");
+
+    let mut app2 = booted();
+    assert_covered(&full(&app2), "home");
+
+    select(&mut app2, AppId::Diagnostics);
+    app2.handle(press(Button::Ok));
+    assert_covered(&full(&app2), "diagnostics");
+
+    app2.handle(press(Button::Back));
+    select(&mut app2, AppId::Settings);
+    app2.handle(press(Button::Ok));
+    assert_covered(&full(&app2), "settings");
+
+    app.tick(BOOT_MS);
+    select(&mut app, AppId::Radio);
+    assert_covered(&full(&app), "home scrolled");
+}
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+}
+
+#[test]
+fn partial_redraw_matches_full_redraw() {
+    let buttons = [
+        Button::Up,
+        Button::Down,
+        Button::Down,
+        Button::Ok,
+        Button::Back,
+        Button::Left,
+        Button::Right,
+    ];
+    let mut app = UiApp::new("0.1.0");
+    let mut screen = Frame::filled(SENTINEL);
+    app.render(&mut screen, Dirty::FULL).unwrap();
+
+    let d = app.tick(BOOT_MS);
+    app.render(&mut screen, d).unwrap();
+
+    let mut rng = Lcg(0x5EED);
+    for step in 0..600u32 {
+        let mut dirty = Dirty::NONE;
+        match rng.next() % 10 {
+            0 => dirty.merge(app.set_uptime(step)),
+            1 => dirty.merge(app.set_system_info(info(step * 37 % 60_000))),
+            2 => {
+                let ev = ButtonEvent {
+                    button: Button::Back,
+                    action: ButtonAction::LongPressed,
+                };
+                dirty.merge(app.handle(ev).dirty);
+            }
+            _ => {
+                let b = buttons[(rng.next() % buttons.len() as u64) as usize];
+                dirty.merge(app.handle(press(b)).dirty);
+            }
+        }
+        app.render(&mut screen, dirty).unwrap();
+        let expected = full(&app);
+        assert!(
+            screen == expected,
+            "step {step}: partial redraw diverged on {:?} (dialog: {})",
+            app.screen(),
+            app.has_dialog()
+        );
+    }
+}
+
+#[test]
+fn snapshots() {
+    let app = UiApp::new("0.1.0");
+    full(&app).save("01_boot");
+
+    let mut app = booted();
+    full(&app).save("02_home");
+
+    app.handle(press(Button::Down));
+    full(&app).save("03_home_focus_ble");
+
+    select(&mut app, AppId::Radio);
+    full(&app).save("04_home_scrolled");
+
+    select(&mut app, AppId::Wifi);
+    app.handle(press(Button::Ok));
+    full(&app).save("05_dialog_wifi");
+    app.handle(press(Button::Back));
+
+    select(&mut app, AppId::Diagnostics);
+    app.handle(press(Button::Ok));
+    assert_eq!(app.screen(), Screen::Diagnostics);
+    full(&app).save("06_diagnostics");
+    app.handle(press(Button::Back));
+
+    select(&mut app, AppId::Settings);
+    app.handle(press(Button::Ok));
+    app.handle(press(Button::Down));
+    app.handle(press(Button::Ok));
+    assert_eq!(app.screen(), Screen::DisplayTest);
+    full(&app).save("09_display_test");
+    assert_covered(&full(&app), "display test");
+    app.handle(press(Button::Back));
+    full(&app).save("07_settings");
+    app.handle(press(Button::Down));
+    app.handle(press(Button::Ok));
+    app.handle(press(Button::Right));
+    full(&app).save("08_dialog_reboot");
+}

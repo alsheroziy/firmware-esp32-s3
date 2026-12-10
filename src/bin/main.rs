@@ -19,8 +19,9 @@ use heapless::String;
 use log::{error, info, warn};
 use rust_firmware::board::Board;
 use rust_firmware::drivers::buttons::{self, Buttons};
-use rust_firmware::drivers::display;
+use rust_firmware::drivers::{console, display};
 use rust_firmware::runtime;
+use rust_firmware::ui::{self, StaticInfo};
 
 extern crate alloc;
 
@@ -49,9 +50,16 @@ async fn main(spawner: Spawner) -> ! {
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION")
     );
+    let mut reset: String<16> = String::new();
     match reset_reason() {
-        Some(reason) => info!("Reset reason: {reason:?}"),
-        None => warn!("Reset reason: unknown"),
+        Some(reason) => {
+            info!("Reset reason: {reason:?}");
+            let _ = write!(reset, "{reason:?}");
+        }
+        None => {
+            warn!("Reset reason: unknown");
+            let _ = reset.push_str("unknown");
+        }
     }
 
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65552);
@@ -91,38 +99,33 @@ async fn main(spawner: Spawner) -> ! {
     spawn(&spawner, "buttons", buttons::button_task(buttons));
     info!("Buttons ready");
 
-    let mut tft = match display::init(board.display) {
-        Ok(mut tft) => match display::draw_test_pattern(&mut tft) {
-            Ok(()) => {
-                info!(
-                    "Display ready: ST7735s {}x{}",
-                    display::WIDTH,
-                    display::HEIGHT
-                );
-                Some(tft)
-            }
-            Err(e) => {
-                error!("Display draw failed: {e:?}");
-                None
-            }
-        },
+    if let Some(rx) = console::init(board.console) {
+        spawn(&spawner, "console", console::console_task(rx));
+        info!("Console keys: w/s/a/d move, e ok, q back, Q long back");
+    }
+
+    let tft = match display::init(board.display) {
+        Ok(tft) => {
+            info!(
+                "Display ready: ST7735s {}x{}",
+                display::WIDTH,
+                display::HEIGHT
+            );
+            Some(tft)
+        }
         Err(e) => {
             error!("Display init failed: {e:?}");
             None
         }
     };
 
-    let events = buttons::EVENTS.receiver();
-    loop {
-        let event = events.receive().await;
-        info!("button {} {}", event.button.name(), event.action.name());
-
-        if let Some(tft) = tft.as_mut() {
-            let mut text: String<20> = String::new();
-            let _ = write!(text, "{} {}", event.button.name(), event.action.name());
-            if let Err(e) = display::draw_status(tft, &text) {
-                warn!("status draw failed: {e:?}");
-            }
-        }
-    }
+    ui::run(
+        tft,
+        StaticInfo {
+            psram_kb: (psram_size / 1024) as u32,
+            cpu_mhz: 240,
+            reset,
+        },
+    )
+    .await
 }
