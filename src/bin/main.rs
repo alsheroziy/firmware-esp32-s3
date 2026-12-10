@@ -7,18 +7,31 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use embassy_executor::Spawner;
-use embassy_time::{Duration, Timer};
+use core::fmt::Write;
+
+use embassy_executor::{SpawnError, SpawnToken, Spawner};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::psram::{Psram, PsramConfig, PsramMode};
 use esp_hal::system::reset_reason;
 use esp_hal::timer::timg::TimerGroup;
-use log::{info, warn};
+use heapless::String;
+use log::{error, info, warn};
+use rust_firmware::board::Board;
+use rust_firmware::drivers::buttons::{self, Buttons};
+use rust_firmware::drivers::display;
+use rust_firmware::runtime;
 
 extern crate alloc;
 
 esp_bootloader_esp_idf::esp_app_desc!();
+
+fn spawn<S>(spawner: &Spawner, name: &str, token: Result<SpawnToken<S>, SpawnError>) {
+    match token {
+        Ok(token) => spawner.spawn(token),
+        Err(e) => error!("failed to spawn {name}: {e:?}"),
+    }
+}
 
 #[allow(
     clippy::large_stack_frames,
@@ -41,22 +54,12 @@ async fn main(spawner: Spawner) -> ! {
         None => warn!("Reset reason: unknown"),
     }
 
-    let _gpio27 = peripherals.GPIO27;
-    let _gpio28 = peripherals.GPIO28;
-    let _gpio29 = peripherals.GPIO29;
-    let _gpio30 = peripherals.GPIO30;
-    let _gpio31 = peripherals.GPIO31;
-    let _gpio32 = peripherals.GPIO32;
-    let _gpio33 = peripherals.GPIO33;
-    let _gpio34 = peripherals.GPIO34;
-    let _gpio35 = peripherals.GPIO35;
-    let _gpio36 = peripherals.GPIO36;
-    let _gpio37 = peripherals.GPIO37;
-
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65552);
 
+    let board = Board::new(peripherals);
+
     let psram = Psram::new(
-        peripherals.PSRAM,
+        board.psram,
         PsramConfig {
             mode: PsramMode::OctalSpi,
             ..Default::default()
@@ -70,15 +73,56 @@ async fn main(spawner: Spawner) -> ! {
         esp_alloc::psram_allocator!(&psram);
     }
 
-    let timg0 = TimerGroup::new(peripherals.TIMG0);
+    let timg0 = TimerGroup::new(board.timg0);
     esp_rtos::start(timg0.timer0);
+    info!("Embassy initialized");
 
-    info!("Embassy initialized!");
+    let wdt = runtime::watchdog(board.timg1);
+    spawn(&spawner, "watchdog", runtime::watchdog_task(wdt));
+    info!("Watchdog armed: {}s timeout", runtime::WATCHDOG_TIMEOUT_S);
 
-    let _ = spawner;
+    let buttons = Buttons::new(board.buttons);
+    for button in buttons.stuck_low() {
+        warn!(
+            "button {} reads LOW at boot (held or miswired)",
+            button.name()
+        );
+    }
+    spawn(&spawner, "buttons", buttons::button_task(buttons));
+    info!("Buttons ready");
 
+    let mut tft = match display::init(board.display) {
+        Ok(mut tft) => match display::draw_test_pattern(&mut tft) {
+            Ok(()) => {
+                info!(
+                    "Display ready: ST7735s {}x{}",
+                    display::WIDTH,
+                    display::HEIGHT
+                );
+                Some(tft)
+            }
+            Err(e) => {
+                error!("Display draw failed: {e:?}");
+                None
+            }
+        },
+        Err(e) => {
+            error!("Display init failed: {e:?}");
+            None
+        }
+    };
+
+    let events = buttons::EVENTS.receiver();
     loop {
-        info!("Hello world!");
-        Timer::after(Duration::from_secs(1)).await;
+        let event = events.receive().await;
+        info!("button {} {}", event.button.name(), event.action.name());
+
+        if let Some(tft) = tft.as_mut() {
+            let mut text: String<20> = String::new();
+            let _ = write!(text, "{} {}", event.button.name(), event.action.name());
+            if let Err(e) = display::draw_status(tft, &text) {
+                warn!("status draw failed: {e:?}");
+            }
+        }
     }
 }
